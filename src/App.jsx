@@ -1,188 +1,123 @@
-﻿import React, { useState, useEffect } from 'react';
-import {
-  Shield,
-  BookOpen,
-  MessageSquare,
-  Users,
-  LogOut,
-  RefreshCw,
-} from 'lucide-react';
-import { loadDB, resetDemoDB } from './lib/demoStore';
-import { supabase, isSupabaseConfigured } from './lib/supabaseClient';
-import LoginPage from './pages/LoginPage';
-import CoursePage from './pages/CoursePage';
-import ThreadPage from './pages/ThreadPage';
-import ChatPage from './pages/ChatPage';
+﻿import React, { useState } from "react";
+import MobileTableMateApp from "./components/MobileTableMateApp";
+
+const INITIAL_AVAILABLE_COURSES = [
+  {
+    id: "c-101",
+    name: "系統分析與設計",
+    day_of_week: 1,
+    start_time: "09:00",
+    end_time: "12:00",
+    location: "商館 260502",
+    instructor: "授課教師",
+  },
+  {
+    id: "c-102",
+    name: "資料庫管理",
+    day_of_week: 2,
+    start_time: "14:00",
+    end_time: "17:00",
+    location: "資科 0402",
+    instructor: "授課教師",
+  },
+  {
+    id: "c-103",
+    name: "資料結構",
+    day_of_week: 3,
+    start_time: "10:00",
+    end_time: "12:00",
+    location: "商館 260304",
+    instructor: "授課教師",
+  },
+];
+
+const INITIAL_MEMBERS_BY_COURSE = {
+  "c-101": [
+    {
+      id: "u-1",
+      name: "林姿妤",
+      department: "資管三",
+      tags: ["想找期末組員", "前端/UI", "準時交件"],
+      bio: "喜歡把複雜流程拆成簡單畫面，期中期末都會提前對進度。",
+    },
+    {
+      id: "u-2",
+      name: "張哲瑋",
+      department: "金融二",
+      tags: ["資料整理", "簡報排版"],
+      bio: "負責彙整訪談與流程圖，歡迎一起討論專案方向。",
+    },
+  ],
+  "c-102": [
+    {
+      id: "u-3",
+      name: "黃柏翰",
+      department: "資管二",
+      tags: ["SQL 實作", "後端串接"],
+      bio: "對關聯式資料表與權限設定有興趣，一起練熟資料庫。",
+    },
+  ],
+  "c-103": [
+    {
+      id: "u-4",
+      name: "陳宥蓁",
+      department: "資科二",
+      tags: ["演算法刷題", "除錯小幫手"],
+      bio: "習慣先把邊界條件想清楚再寫程式，歡迎一起討論。",
+    },
+  ],
+};
+
+const INITIAL_THREADS_BY_COURSE = {
+  "c-101": [
+    {
+      id: "t-1",
+      content: "請問這週作業的 DFD 層級要畫到第幾層比較剛好？",
+      created_at: "10 分鐘前",
+    },
+  ],
+  "c-102": [],
+  "c-103": [],
+};
 
 export default function App() {
-  const [db, setDb] = useState(() => loadDB());
-  const [currentUserId, setCurrentUserId] = useState(null);
-  const [cloudEmail, setCloudEmail] = useState('');
-  const [tab, setTab] = useState('courses');
-  const [selectedCourseId, setSelectedCourseId] = useState('c_sad');
+  const [courses, setCourses] = useState([INITIAL_AVAILABLE_COURSES[0]]);
+  const [membersByCourse] = useState(INITIAL_MEMBERS_BY_COURSE);
+  const [threadsByCourse, setThreadsByCourse] = useState(INITIAL_THREADS_BY_COURSE);
+  const [likedUserIds, setLikedUserIds] = useState([]);
 
-  useEffect(() => {
-    const sync = () => setDb(loadDB());
-    window.addEventListener('tablemate-sync', sync);
-    window.addEventListener('storage', sync);
-    return () => {
-      window.removeEventListener('tablemate-sync', sync);
-      window.removeEventListener('storage', sync);
-    };
-  }, []);
+  const handleAddCourseToSchedule = (course) => {
+    setCourses((prev) => (prev.some((c) => c.id === course.id) ? prev : [...prev, course]));
+  };
 
-  // 若為雲端登入的 UUID（不在本地假資料 users 陣列裡），動態組裝基本身分物件
-  const localUser = db.users.find((u) => u.user_id === currentUserId);
-  const currentUser =
-    localUser ||
-    (currentUserId
-      ? {
-          user_id: currentUserId,
-          nccu_email: cloudEmail,
-          nickname: cloudEmail ? cloudEmail.split('@')[0] : '雲端使用者',
-          department: '資訊管理學系',
-          bio: 'Supabase 雲端認證成員',
-          line_id: '',
-          ig_account: '',
-        }
-      : null);
-
-  if (!currentUser) {
-    return (
-      <LoginPage
-        users={db.users}
-        onLogin={(uid, email = '') => {
-          setCurrentUserId(uid);
-          setCloudEmail(email);
-        }}
-      />
+  const handleToggleLike = (memberId) => {
+    setLikedUserIds((prev) =>
+      prev.includes(memberId) ? prev.filter((id) => id !== memberId) : [...prev, memberId]
     );
-  }
+  };
 
-  const pendingInvitesCount = db.matchesInvites.filter(
-    (m) => m.receiver_id === currentUser.user_id && m.status === 'pending' && !m.is_muted
-  ).length;
-
-  const handleLogout = async () => {
-    if (isSupabaseConfigured && !localUser) {
-      await supabase.auth.signOut();
-    }
-    setCurrentUserId(null);
-    setCloudEmail('');
+  const handleCreateAnonymousPost = (courseId, content) => {
+    const newPost = {
+      id: `t-${Date.now()}`,
+      content,
+      created_at: "剛剛",
+    };
+    setThreadsByCourse((prev) => ({
+      ...prev,
+      [courseId]: [newPost, ...(prev[courseId] || [])],
+    }));
   };
 
   return (
-    <div className="min-h-screen bg-stone-50">
-      <header className="bg-white border-b border-stone-200 sticky top-0 z-30">
-        <div className="max-w-4xl mx-auto px-4 h-14 flex items-center justify-between">
-          <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-lg bg-slate-800 text-white flex items-center justify-center">
-              <Shield className="w-4 h-4" />
-            </div>
-            <span className="font-semibold text-sm text-slate-900">TableMate 課伴</span>
-          </div>
-
-          <div className="flex items-center gap-2">
-            {localUser ? (
-              <>
-                <span className="hidden sm:inline text-[11px] text-slate-400">Demo 視角切換：</span>
-                <select
-                  value={currentUserId}
-                  onChange={(e) => setCurrentUserId(e.target.value)}
-                  className="text-xs border border-stone-300 rounded-lg px-2.5 py-1.5 bg-stone-50 text-slate-700"
-                >
-                  {db.users.map((u) => (
-                    <option key={u.user_id} value={u.user_id}>
-                      {u.nickname} ({u.department.slice(0, 2)})
-                    </option>
-                  ))}
-                </select>
-                <button
-                  onClick={() => {
-                    resetDemoDB();
-                    setTab('courses');
-                  }}
-                  title="重置 Demo 資料"
-                  className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg hover:bg-stone-100"
-                >
-                  <RefreshCw className="w-4 h-4" />
-                </button>
-              </>
-            ) : (
-              <span className="text-xs text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-lg">
-                雲端帳號：{currentUser.nccu_email}
-              </span>
-            )}
-            <button
-              onClick={handleLogout}
-              title="登出"
-              className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg hover:bg-stone-100"
-            >
-              <LogOut className="w-4 h-4" />
-            </button>
-          </div>
-        </div>
-
-        <div className="max-w-4xl mx-auto px-4 flex gap-6 text-xs font-medium">
-          <button
-            onClick={() => setTab('courses')}
-            className={`py-2.5 border-b-2 flex items-center gap-1.5 transition ${
-              tab === 'courses'
-                ? 'border-slate-800 text-slate-900'
-                : 'border-transparent text-slate-500 hover:text-slate-800'
-            }`}
-          >
-            <BookOpen className="w-3.5 h-3.5" /> 我的課表與防衝堂
-          </button>
-          <button
-            onClick={() => setTab('threads')}
-            className={`py-2.5 border-b-2 flex items-center gap-1.5 transition ${
-              tab === 'threads'
-                ? 'border-slate-800 text-slate-900'
-                : 'border-transparent text-slate-500 hover:text-slate-800'
-            }`}
-          >
-            <MessageSquare className="w-3.5 h-3.5" /> 匿名課程討論串
-          </button>
-          <button
-            onClick={() => setTab('chat')}
-            className={`py-2.5 border-b-2 flex items-center gap-1.5 transition ${
-              tab === 'chat'
-                ? 'border-slate-800 text-slate-900'
-                : 'border-transparent text-slate-500 hover:text-slate-800'
-            }`}
-          >
-            <Users className="w-3.5 h-3.5" /> 雙盲配對與聯絡解鎖
-            {pendingInvitesCount > 0 && (
-              <span className="px-1.5 py-0.5 text-[10px] bg-slate-800 text-white rounded-full">
-                {pendingInvitesCount}
-              </span>
-            )}
-          </button>
-        </div>
-      </header>
-
-      <main className="max-w-4xl mx-auto px-4 py-6">
-        {tab === 'courses' && (
-          <CoursePage
-            db={db}
-            currentUser={currentUser}
-            onOpenThread={(courseId) => {
-              setSelectedCourseId(courseId);
-              setTab('threads');
-            }}
-          />
-        )}
-        {tab === 'threads' && (
-          <ThreadPage
-            db={db}
-            currentUser={currentUser}
-            selectedCourseId={selectedCourseId}
-            onSelectCourse={setSelectedCourseId}
-          />
-        )}
-        {tab === 'chat' && <ChatPage db={db} currentUser={currentUser} />}
-      </main>
-    </div>
+    <MobileTableMateApp
+      courses={courses}
+      availableCourses={INITIAL_AVAILABLE_COURSES}
+      membersByCourse={membersByCourse}
+      threadsByCourse={threadsByCourse}
+      likedUserIds={likedUserIds}
+      onToggleLike={handleToggleLike}
+      onCreateAnonymousPost={handleCreateAnonymousPost}
+      onAddCourseToSchedule={handleAddCourseToSchedule}
+    />
   );
 }
