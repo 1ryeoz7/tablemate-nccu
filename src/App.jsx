@@ -8,6 +8,7 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import { loadDB, resetDemoDB } from './lib/demoStore';
+import { supabase, isSupabaseConfigured } from './lib/supabaseClient';
 import LoginPage from './pages/LoginPage';
 import CoursePage from './pages/CoursePage';
 import ThreadPage from './pages/ThreadPage';
@@ -16,6 +17,7 @@ import ChatPage from './pages/ChatPage';
 export default function App() {
   const [db, setDb] = useState(() => loadDB());
   const [currentUserId, setCurrentUserId] = useState(null);
+  const [cloudEmail, setCloudEmail] = useState('');
   const [tab, setTab] = useState('courses');
   const [selectedCourseId, setSelectedCourseId] = useState('c_sad');
 
@@ -29,20 +31,48 @@ export default function App() {
     };
   }, []);
 
-  const currentUser = db.users.find((u) => u.user_id === currentUserId);
+  // 若為雲端登入的 UUID（不在本地假資料 users 陣列裡），動態組裝基本身分物件
+  const localUser = db.users.find((u) => u.user_id === currentUserId);
+  const currentUser =
+    localUser ||
+    (currentUserId
+      ? {
+          user_id: currentUserId,
+          nccu_email: cloudEmail,
+          nickname: cloudEmail ? cloudEmail.split('@')[0] : '雲端使用者',
+          department: '資訊管理學系',
+          bio: 'Supabase 雲端認證成員',
+          line_id: '',
+          ig_account: '',
+        }
+      : null);
 
   if (!currentUser) {
-    return <LoginPage users={db.users} onLogin={setCurrentUserId} />;
+    return (
+      <LoginPage
+        users={db.users}
+        onLogin={(uid, email = '') => {
+          setCurrentUserId(uid);
+          setCloudEmail(email);
+        }}
+      />
+    );
   }
 
-  // 未讀邀請徽章自動排除已開啟「靜音折疊」的請求
   const pendingInvitesCount = db.matchesInvites.filter(
     (m) => m.receiver_id === currentUser.user_id && m.status === 'pending' && !m.is_muted
   ).length;
 
+  const handleLogout = async () => {
+    if (isSupabaseConfigured && !localUser) {
+      await supabase.auth.signOut();
+    }
+    setCurrentUserId(null);
+    setCloudEmail('');
+  };
+
   return (
     <div className="min-h-screen bg-stone-50">
-      {/* 頂部導覽列 */}
       <header className="bg-white border-b border-stone-200 sticky top-0 z-30">
         <div className="max-w-4xl mx-auto px-4 h-14 flex items-center justify-between">
           <div className="flex items-center gap-2.5">
@@ -52,32 +82,39 @@ export default function App() {
             <span className="font-semibold text-sm text-slate-900">TableMate 課伴</span>
           </div>
 
-          {/* Demo 專用的雙帳號快速切換列 */}
           <div className="flex items-center gap-2">
-            <span className="hidden sm:inline text-[11px] text-slate-400">Demo 視角切換：</span>
-            <select
-              value={currentUserId}
-              onChange={(e) => setCurrentUserId(e.target.value)}
-              className="text-xs border border-stone-300 rounded-lg px-2.5 py-1.5 bg-stone-50 text-slate-700"
-            >
-              {db.users.map((u) => (
-                <option key={u.user_id} value={u.user_id}>
-                  {u.nickname} ({u.department.slice(0, 2)})
-                </option>
-              ))}
-            </select>
+            {localUser ? (
+              <>
+                <span className="hidden sm:inline text-[11px] text-slate-400">Demo 視角切換：</span>
+                <select
+                  value={currentUserId}
+                  onChange={(e) => setCurrentUserId(e.target.value)}
+                  className="text-xs border border-stone-300 rounded-lg px-2.5 py-1.5 bg-stone-50 text-slate-700"
+                >
+                  {db.users.map((u) => (
+                    <option key={u.user_id} value={u.user_id}>
+                      {u.nickname} ({u.department.slice(0, 2)})
+                    </option>
+                  ))}
+                </select>
+                <button
+                  onClick={() => {
+                    resetDemoDB();
+                    setTab('courses');
+                  }}
+                  title="重置 Demo 資料"
+                  className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg hover:bg-stone-100"
+                >
+                  <RefreshCw className="w-4 h-4" />
+                </button>
+              </>
+            ) : (
+              <span className="text-xs text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-lg">
+                雲端帳號：{currentUser.nccu_email}
+              </span>
+            )}
             <button
-              onClick={() => {
-                resetDemoDB();
-                setTab('courses');
-              }}
-              title="重置 Demo 資料"
-              className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg hover:bg-stone-100"
-            >
-              <RefreshCw className="w-4 h-4" />
-            </button>
-            <button
-              onClick={() => setCurrentUserId(null)}
+              onClick={handleLogout}
               title="登出"
               className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg hover:bg-stone-100"
             >
@@ -86,7 +123,6 @@ export default function App() {
           </div>
         </div>
 
-        {/* 功能分頁列 */}
         <div className="max-w-4xl mx-auto px-4 flex gap-6 text-xs font-medium">
           <button
             onClick={() => setTab('courses')}
@@ -126,7 +162,6 @@ export default function App() {
         </div>
       </header>
 
-      {/* 主要內容區 */}
       <main className="max-w-4xl mx-auto px-4 py-6">
         {tab === 'courses' && (
           <CoursePage
