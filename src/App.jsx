@@ -1,7 +1,15 @@
-﻿import React, { useState } from "react";
+﻿import React, { useEffect, useState } from "react";
 import MobileTableMateApp from "./components/MobileTableMateApp";
+import {
+  isSupabaseConfigured,
+  getCloudCurrentUser,
+  fetchCoursesAndMembers,
+  fetchCourseThreads,
+  createCloudAnonymousThread,
+  sendCloudLikeInvite,
+} from "./lib/supabaseApi";
 
-const INITIAL_AVAILABLE_COURSES = [
+const FALLBACK_COURSES = [
   {
     id: "c-101",
     name: "系統分析與設計",
@@ -31,17 +39,17 @@ const INITIAL_AVAILABLE_COURSES = [
   },
 ];
 
-const INITIAL_MEMBERS_BY_COURSE = {
+const FALLBACK_MEMBERS = {
   "c-101": [
     {
-      id: "u-1",
+      id: "demo-1",
       name: "林姿妤",
       department: "資管三",
-      tags: ["想找期末組員", "前端/UI", "準時交件"],
+      tags: ["想找期末組員", "前端/UI"],
       bio: "喜歡把複雜流程拆成簡單畫面，期中期末都會提前對進度。",
     },
     {
-      id: "u-2",
+      id: "demo-2",
       name: "張哲瑋",
       department: "金融二",
       tags: ["資料整理", "簡報排版"],
@@ -50,7 +58,7 @@ const INITIAL_MEMBERS_BY_COURSE = {
   ],
   "c-102": [
     {
-      id: "u-3",
+      id: "demo-3",
       name: "黃柏翰",
       department: "資管二",
       tags: ["SQL 實作", "後端串接"],
@@ -59,7 +67,7 @@ const INITIAL_MEMBERS_BY_COURSE = {
   ],
   "c-103": [
     {
-      id: "u-4",
+      id: "demo-4",
       name: "陳宥蓁",
       department: "資科二",
       tags: ["演算法刷題", "除錯小幫手"],
@@ -68,35 +76,62 @@ const INITIAL_MEMBERS_BY_COURSE = {
   ],
 };
 
-const INITIAL_THREADS_BY_COURSE = {
-  "c-101": [
-    {
-      id: "t-1",
-      content: "請問這週作業的 DFD 層級要畫到第幾層比較剛好？",
-      created_at: "10 分鐘前",
-    },
-  ],
-  "c-102": [],
-  "c-103": [],
-};
-
 export default function App() {
-  const [courses, setCourses] = useState([INITIAL_AVAILABLE_COURSES[0]]);
-  const [membersByCourse] = useState(INITIAL_MEMBERS_BY_COURSE);
-  const [threadsByCourse, setThreadsByCourse] = useState(INITIAL_THREADS_BY_COURSE);
+  const [currentUser, setCurrentUser] = useState(null);
+  const [availableCourses, setAvailableCourses] = useState(FALLBACK_COURSES);
+  const [courses, setCourses] = useState([FALLBACK_COURSES[0]]);
+  const [membersByCourse, setMembersByCourse] = useState(FALLBACK_MEMBERS);
+  const [threadsByCourse, setThreadsByCourse] = useState({});
   const [likedUserIds, setLikedUserIds] = useState([]);
+  const [cloudNotice, setCloudNotice] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    async function syncCloud() {
+      if (!isSupabaseConfigured) {
+        if (active) setCloudNotice("本機展示模式（尚未設定 .env）");
+        return;
+      }
+      const user = await getCloudCurrentUser();
+      if (!active) return;
+      setCurrentUser(user);
+
+      const { courses: cloudCourses, membersByCourse: cloudMembers } =
+        await fetchCoursesAndMembers();
+      if (!active) return;
+
+      if (cloudCourses.length > 0) {
+        setAvailableCourses(cloudCourses);
+        setCourses(cloudCourses.slice(0, 2));
+        setMembersByCourse((prev) => ({ ...prev, ...cloudMembers }));
+      }
+
+      const cloudThreads = await fetchCourseThreads();
+      if (!active) return;
+      setThreadsByCourse(cloudThreads);
+      setCloudNotice(user ? `已連線雲端：${user.nickname}` : "已連線 Supabase 雲端");
+    }
+    syncCloud();
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const handleAddCourseToSchedule = (course) => {
     setCourses((prev) => (prev.some((c) => c.id === course.id) ? prev : [...prev, course]));
   };
 
-  const handleToggleLike = (memberId) => {
+  const handleToggleLike = async (memberId, courseId) => {
+    const alreadyLiked = likedUserIds.includes(memberId);
     setLikedUserIds((prev) =>
-      prev.includes(memberId) ? prev.filter((id) => id !== memberId) : [...prev, memberId]
+      alreadyLiked ? prev.filter((id) => id !== memberId) : [...prev, memberId]
     );
+    if (!alreadyLiked && currentUser?.user_id) {
+      await sendCloudLikeInvite(currentUser.user_id, memberId, courseId);
+    }
   };
 
-  const handleCreateAnonymousPost = (courseId, content) => {
+  const handleCreateAnonymousPost = async (courseId, content) => {
     const newPost = {
       id: `t-${Date.now()}`,
       content,
@@ -106,18 +141,26 @@ export default function App() {
       ...prev,
       [courseId]: [newPost, ...(prev[courseId] || [])],
     }));
+    await createCloudAnonymousThread(courseId, content);
   };
 
   return (
-    <MobileTableMateApp
-      courses={courses}
-      availableCourses={INITIAL_AVAILABLE_COURSES}
-      membersByCourse={membersByCourse}
-      threadsByCourse={threadsByCourse}
-      likedUserIds={likedUserIds}
-      onToggleLike={handleToggleLike}
-      onCreateAnonymousPost={handleCreateAnonymousPost}
-      onAddCourseToSchedule={handleAddCourseToSchedule}
-    />
+    <div>
+      {cloudNotice && (
+        <div className="mx-auto max-w-md bg-slate-900 px-3 py-1 text-center text-[11px] text-slate-200">
+          {cloudNotice}
+        </div>
+      )}
+      <MobileTableMateApp
+        courses={courses}
+        availableCourses={availableCourses}
+        membersByCourse={membersByCourse}
+        threadsByCourse={threadsByCourse}
+        likedUserIds={likedUserIds}
+        onToggleLike={handleToggleLike}
+        onCreateAnonymousPost={handleCreateAnonymousPost}
+        onAddCourseToSchedule={handleAddCourseToSchedule}
+      />
+    </div>
   );
 }

@@ -106,3 +106,69 @@ export async function unmuteCloudUser(ownerId, targetId) {
     .eq('target_id', targetId);
   return { ok: !error, error: error?.message };
 }
+
+export async function fetchCoursesAndMembers() {
+  if (!isSupabaseConfigured) return { courses: [], membersByCourse: {} };
+  const { data: coursesData } = await supabase.from('courses').select('*');
+  const courses = coursesData || [];
+
+  const { data: usersData } = await supabase
+    .from('users')
+    .select('user_id, nickname, department, bio');
+
+  const membersByCourse = {};
+  courses.forEach((c) => {
+    membersByCourse[c.id] = (usersData || []).map((u) => ({
+      id: u.user_id,
+      name: u.nickname || '政大同學',
+      department: u.department || '系級未填寫',
+      bio: u.bio || '',
+      tags: ['同課同學', '課伴互讚'],
+    }));
+  });
+
+  return { courses, membersByCourse };
+}
+
+export async function fetchCourseThreads() {
+  if (!isSupabaseConfigured) return {};
+  const { data, error } = await supabase
+    .from('course_threads')
+    .select('*')
+    .order('created_at', { ascending: false });
+
+  if (error || !data) return {};
+  const grouped = {};
+  data.forEach((row) => {
+    const cid = row.course_id;
+    if (!grouped[cid]) grouped[cid] = [];
+    grouped[cid].push({
+      id: row.id,
+      content: row.content,
+      created_at: row.created_at ? new Date(row.created_at).toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit' }) : '剛剛',
+    });
+  });
+  return grouped;
+}
+
+export async function createCloudAnonymousThread(courseId, content) {
+  if (!isSupabaseConfigured) return { ok: true };
+  const { error } = await supabase
+    .from('course_threads')
+    .insert({ course_id: courseId, content });
+  return { ok: !error, error: error?.message };
+}
+
+export async function sendCloudLikeInvite(senderId, receiverId, courseId = null) {
+  if (!isSupabaseConfigured || !senderId || !receiverId) return { ok: true };
+  const { error } = await supabase
+    .from('matches_invites')
+    .insert({
+      sender_id: senderId,
+      receiver_id: receiverId,
+      course_id: courseId,
+      status: 'pending',
+      is_muted: false,
+    });
+  return { ok: !error, error: error?.message };
+}
