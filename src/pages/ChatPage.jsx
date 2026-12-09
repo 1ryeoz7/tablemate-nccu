@@ -1,93 +1,97 @@
-import React, { useState } from 'react';
-import { Send, Ban, Check, X, ShieldAlert, Unlock } from 'lucide-react';
+﻿import React, { useState } from 'react';
 import {
-  respondInvite,
-  shadowBlockUser,
-  unblockUser,
-  sendPrivateMessage,
-} from '../lib/demoStore';
+  BellOff,
+  Check,
+  X,
+  ShieldAlert,
+  Unlock,
+  Copy,
+  CheckCheck,
+  ChevronDown,
+  ChevronUp,
+  UserCheck,
+} from 'lucide-react';
+import { respondInvite, muteUser, unmuteUser } from '../lib/demoStore';
 
 export default function ChatPage({ db, currentUser }) {
-  const [activeMatchId, setActiveMatchId] = useState(null);
-  const [msgText, setMsgText] = useState('');
   const [memoInput, setMemoInput] = useState('');
-  const [showBlockModal, setShowBlockModal] = useState(null);
+  const [showMuteModal, setShowMuteModal] = useState(null);
+  const [copiedText, setCopiedText] = useState('');
+  const [showFoldedInvites, setShowFoldedInvites] = useState(false);
 
   const getUser = (id) => db.users.find((u) => u.user_id === id);
 
-  // 1. 收到的待確認雙盲邀請（黑洞狀態 suppressed 絕不會出現在這裡）
-  const incomingInvites = db.matchesInvites.filter(
-    (m) => m.receiver_id === currentUser.user_id && m.status === 'pending'
+  // 1. 正常收到的雙盲邀請（未被靜音折疊）
+  const normalInvites = db.matchesInvites.filter(
+    (m) => m.receiver_id === currentUser.user_id && m.status === 'pending' && !m.is_muted
   );
 
-  // 2. 已配對好友（若「我」影子封鎖了對方，則從我的聊天清單隱藏；但「對方」仍會看到我）
-  const myBlockedIds = db.blockList
-    .filter((b) => b.blocker_id === currentUser.user_id)
-    .map((b) => b.blocked_id);
+  // 2. 被「靜音折疊」收進折疊資料夾的邀請（關閉通知與已讀，不打擾）
+  const mutedInvites = db.matchesInvites.filter(
+    (m) => m.receiver_id === currentUser.user_id && m.status === 'pending' && m.is_muted
+  );
 
-  const activeMatches = db.matchesInvites.filter((m) => {
-    if (m.status !== 'matched') return false;
-    if (m.sender_id !== currentUser.user_id && m.receiver_id !== currentUser.user_id) return false;
-    const peerId = m.sender_id === currentUser.user_id ? m.receiver_id : m.sender_id;
-    return !myBlockedIds.includes(peerId);
-  });
+  // 3. 雙方同意後已解鎖實名與 LINE / IG 聯絡資訊的對象
+  const unlockedMatches = db.matchesInvites.filter(
+    (m) =>
+      m.status === 'matched' &&
+      (m.sender_id === currentUser.user_id || m.receiver_id === currentUser.user_id)
+  );
 
-  const currentMatch = activeMatches.find((m) => m.match_id === activeMatchId) || activeMatches[0];
-  const currentPeer = currentMatch
-    ? getUser(
-        currentMatch.sender_id === currentUser.user_id
-          ? currentMatch.receiver_id
-          : currentMatch.sender_id
-      )
-    : null;
+  // 4. 我設定的靜音折疊與私有社交備忘錄
+  const myMuteEntries = db.muteList.filter((m) => m.owner_id === currentUser.user_id);
 
-  // 3. 嚴格模擬 RLS 單向影子封鎖隔離：
-  // 自己發的訊息永遠看得到；對方發的訊息若為 is_shadow_blocked=true 則完全不可見
-  const visibleMessages = currentMatch
-    ? db.messages.filter(
-        (msg) =>
-          msg.match_id === currentMatch.match_id &&
-          (msg.sender_id === currentUser.user_id || !msg.is_shadow_blocked)
-      )
-    : [];
-
-  const myBlacklistEntries = db.blockList.filter((b) => b.blocker_id === currentUser.user_id);
-
-  const handleSend = (e) => {
-    e.preventDefault();
-    if (!currentMatch || !msgText.trim()) return;
-    sendPrivateMessage(currentMatch.match_id, currentUser.user_id, msgText);
-    setMsgText('');
+  const handleCopy = (text) => {
+    if (!text) return;
+    navigator.clipboard?.writeText(text);
+    setCopiedText(text);
+    setTimeout(() => setCopiedText(''), 2000);
   };
 
-  const confirmShadowBlock = () => {
-    if (!showBlockModal) return;
-    shadowBlockUser(currentUser.user_id, showBlockModal.user_id, memoInput);
-    setShowBlockModal(null);
+  const confirmSilentMute = () => {
+    if (!showMuteModal) return;
+    muteUser(currentUser.user_id, showMuteModal.user_id, memoInput);
+    setShowMuteModal(null);
     setMemoInput('');
-    setActiveMatchId(null);
   };
 
   return (
     <div className="space-y-6">
-      {/* 待確認的雙盲邀請 */}
-      {incomingInvites.length > 0 && (
-        <section className="bg-white border border-stone-200 rounded-2xl p-5 space-y-3">
+      {/* 區塊一：收到的雙盲邀請 */}
+      <section className="bg-white border border-stone-200 rounded-2xl p-5 space-y-3">
+        <div className="flex items-center justify-between">
           <h2 className="text-sm font-semibold text-slate-900">
-            收到的雙盲交友邀請（同意後才揭露彼此實名）
+            收到的雙盲交友邀請（雙方同意後解鎖 LINE / IG）
           </h2>
-          {incomingInvites.map((inv) => (
+          {mutedInvites.length > 0 && (
+            <button
+              onClick={() => setShowFoldedInvites(!showFoldedInvites)}
+              className="text-xs text-slate-500 hover:text-slate-800 flex items-center gap-1 bg-stone-100 px-2.5 py-1 rounded-lg"
+            >
+              <BellOff className="w-3.5 h-3.5" />
+              靜音折疊夾 ({mutedInvites.length})
+              {showFoldedInvites ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+            </button>
+          )}
+        </div>
+
+        {normalInvites.length === 0 ? (
+          <p className="text-xs text-slate-400 py-2">
+            目前沒有新的雙盲邀請。你也可以到「匿名課程討論串」對優質同學發送邀請！
+          </p>
+        ) : (
+          normalInvites.map((inv) => (
             <div
               key={inv.match_id}
-              className="p-3.5 bg-stone-50 border border-stone-200 rounded-xl flex items-center justify-between"
+              className="p-3.5 bg-stone-50 border border-stone-200 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3"
             >
               <div className="text-xs text-slate-700">
                 來自同課匿名討論串的同學向你發送了交友邀請
                 <div className="text-[11px] text-slate-400 mt-0.5">
-                  若點選略過，系統不會通知對方，零人情壓力。
+                  目前為雙盲狀態（隱藏雙方實名）；若點選略過，系統不會通知對方。
                 </div>
               </div>
-              <div className="flex gap-2">
+              <div className="flex gap-2 shrink-0">
                 <button
                   onClick={() => respondInvite(inv.match_id, false)}
                   className="px-3 py-1.5 text-xs border border-stone-300 rounded-lg hover:bg-stone-200 flex items-center gap-1"
@@ -98,147 +102,187 @@ export default function ChatPage({ db, currentUser }) {
                   onClick={() => respondInvite(inv.match_id, true)}
                   className="px-3 py-1.5 text-xs bg-slate-800 text-white rounded-lg hover:bg-slate-700 flex items-center gap-1"
                 >
-                  <Check className="w-3.5 h-3.5" /> 同意並解鎖實名
+                  <Check className="w-3.5 h-3.5" /> 同意並解鎖聯絡方式
                 </button>
               </div>
             </div>
-          ))}
-        </section>
-      )}
+          ))
+        )}
 
-      {/* 聊天室主區域 */}
-      <div className="grid md:grid-cols-3 gap-4 min-h-[400px]">
-        {/* 左側好友列表 */}
-        <div className="bg-white border border-stone-200 rounded-2xl p-4 space-y-2">
-          <h3 className="text-xs font-semibold text-slate-500 uppercase tracking-wider mb-2">
-            已解鎖實名好友 ({activeMatches.length})
-          </h3>
-          {activeMatches.length === 0 ? (
-            <p className="text-xs text-slate-400 py-6 text-center">
-              尚無解鎖中的對話。
-              <br />
-              可先至匿名討論串發送雙盲邀請！
+        {/* 展開靜音折疊夾 */}
+        {showFoldedInvites && mutedInvites.length > 0 && (
+          <div className="pt-2 border-t border-dashed border-stone-200 space-y-2">
+            <div className="text-[11px] text-slate-400">
+              以下為已設定「靜音折疊」對象發送的請求（系統已自動關閉通知與已讀）：
+            </div>
+            {mutedInvites.map((inv) => (
+              <div
+                key={inv.match_id}
+                className="p-3 bg-stone-100/70 border border-stone-200 rounded-xl flex items-center justify-between text-xs text-slate-500"
+              >
+                <span>已折疊的匿名交友請求（不通知、不顯示已讀）</span>
+                <button
+                  onClick={() => respondInvite(inv.match_id, false)}
+                  className="px-2.5 py-1 border border-stone-300 rounded-lg hover:bg-white text-slate-600"
+                >
+                  移除
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+
+      {/* 區塊二：已解鎖實名與外部聯絡資訊卡片（取代原內建私聊） */}
+      <section className="bg-white border border-stone-200 rounded-2xl p-5 space-y-4">
+        <div className="flex items-center justify-between">
+          <div>
+            <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-1.5">
+              <UserCheck className="w-4 h-4 text-slate-700" />
+              已解鎖實名與聯絡方式 ({unlockedMatches.length})
+            </h3>
+            <p className="text-xs text-slate-500 mt-0.5">
+              順應日常聯絡習慣，雙盲同意後直接解鎖 LINE ID 與 IG 帳號，無需受限於站內聊天室。
             </p>
-          ) : (
-            activeMatches.map((m) => {
+          </div>
+        </div>
+
+        {unlockedMatches.length === 0 ? (
+          <div className="py-10 text-center bg-stone-50 rounded-xl border border-dashed border-stone-200">
+            <p className="text-xs text-slate-400">
+              尚未解鎖任何同課夥伴的聯絡卡片。
+              <br />
+              快去匿名討論串找尋神隊友並發出雙盲邀請吧！
+            </p>
+          </div>
+        ) : (
+          <div className="grid md:grid-cols-2 gap-4">
+            {unlockedMatches.map((m) => {
               const peer = getUser(
                 m.sender_id === currentUser.user_id ? m.receiver_id : m.sender_id
               );
-              const selected = currentMatch?.match_id === m.match_id;
-              return (
-                <button
-                  key={m.match_id}
-                  onClick={() => setActiveMatchId(m.match_id)}
-                  className={`w-full text-left p-3 rounded-xl border transition ${
-                    selected
-                      ? 'bg-slate-800 text-white border-slate-800'
-                      : 'bg-stone-50 text-slate-800 border-stone-200 hover:bg-stone-100'
-                  }`}
-                >
-                  <div className="text-sm font-medium">{peer?.nickname}</div>
-                  <div className={`text-[11px] ${selected ? 'text-slate-300' : 'text-slate-400'}`}>
-                    {peer?.department}
-                  </div>
-                </button>
+              if (!peer) return null;
+              const isMutedPeer = myMuteEntries.some(
+                (entry) => entry.target_id === peer.user_id && entry.is_muted
               );
-            })
-          )}
-        </div>
 
-        {/* 右側一對一私聊區 */}
-        <div className="md:col-span-2 bg-white border border-stone-200 rounded-2xl flex flex-col overflow-hidden">
-          {currentMatch && currentPeer ? (
-            <>
-              <div className="p-4 border-b border-stone-200 flex items-center justify-between bg-stone-50/70">
-                <div>
-                  <div className="text-sm font-semibold text-slate-900">{currentPeer.nickname}</div>
-                  <div className="text-xs text-slate-500">
-                    {currentPeer.department} · {currentPeer.bio}
-                  </div>
-                </div>
-                <button
-                  onClick={() => setShowBlockModal(currentPeer)}
-                  className="px-2.5 py-1.5 text-xs text-rose-700 border border-rose-200 bg-rose-50 rounded-lg hover:bg-rose-100 flex items-center gap-1 shrink-0"
+              return (
+                <div
+                  key={m.match_id}
+                  className="p-4 bg-stone-50 border border-stone-200 rounded-2xl flex flex-col justify-between space-y-4"
                 >
-                  <Ban className="w-3.5 h-3.5" /> 單向影子封鎖
-                </button>
-              </div>
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <span className="text-base font-semibold text-slate-900">
+                          {peer.nickname}
+                        </span>
+                        <span className="text-[11px] px-2 py-0.5 bg-slate-200/70 text-slate-700 rounded-md">
+                          政大認證
+                        </span>
+                      </div>
+                      <div className="text-xs text-slate-500 mt-0.5">{peer.department}</div>
+                      <p className="text-xs text-slate-600 mt-2 leading-relaxed">{peer.bio}</p>
+                    </div>
 
-              <div className="flex-1 p-4 space-y-2.5 overflow-y-auto max-h-[300px]">
-                {visibleMessages.length === 0 && (
-                  <p className="text-xs text-slate-400 text-center py-10">
-                    雙方已互相解鎖實名卡片，開始聊聊課程吧！
-                  </p>
-                )}
-                {visibleMessages.map((msg) => {
-                  const mine = msg.sender_id === currentUser.user_id;
-                  return (
-                    <div key={msg.msg_id} className={`flex ${mine ? 'justify-end' : 'justify-start'}`}>
-                      <div
-                        className={`max-w-[75%] px-3.5 py-2 rounded-2xl text-sm ${
-                          mine
-                            ? 'bg-slate-800 text-white rounded-br-sm'
-                            : 'bg-stone-100 text-slate-800 rounded-bl-sm'
-                        }`}
-                      >
-                        <div>{msg.content}</div>
-                        <div className={`text-[10px] mt-1 ${mine ? 'text-slate-300' : 'text-slate-400'}`}>
-                          {msg.created_at} {mine ? '· 已送出' : ''}
-                        </div>
+                    <button
+                      onClick={() => setShowMuteModal(peer)}
+                      className={`px-2.5 py-1.5 text-[11px] border rounded-lg flex items-center gap-1 shrink-0 transition ${
+                        isMutedPeer
+                          ? 'bg-amber-50 text-amber-700 border-amber-200'
+                          : 'bg-white text-slate-600 border-stone-200 hover:bg-stone-100'
+                      }`}
+                    >
+                      <BellOff className="w-3 h-3" />
+                      {isMutedPeer ? '已靜音折疊' : '靜音折疊'}
+                    </button>
+                  </div>
+
+                  {/* LINE & IG 一鍵複製解鎖區 */}
+                  <div className="bg-white border border-stone-200 rounded-xl p-3 space-y-2">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="text-slate-500 font-medium">LINE ID</span>
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono font-semibold text-slate-900">
+                          {peer.line_id || '未設定'}
+                        </span>
+                        {peer.line_id && (
+                          <button
+                            onClick={() => handleCopy(peer.line_id)}
+                            className="px-2 py-1 text-[11px] bg-slate-800 text-white rounded-md hover:bg-slate-700 flex items-center gap-1"
+                          >
+                            {copiedText === peer.line_id ? (
+                              <>
+                                <CheckCheck className="w-3 h-3" /> 已複製
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="w-3 h-3" /> 複製
+                              </>
+                            )}
+                          </button>
+                        )}
                       </div>
                     </div>
-                  );
-                })}
-              </div>
 
-              <form onSubmit={handleSend} className="p-3 border-t border-stone-200 flex gap-2">
-                <input
-                  value={msgText}
-                  onChange={(e) => setMsgText(e.target.value)}
-                  placeholder="輸入私人訊息..."
-                  className="flex-1 px-3 py-2 text-sm border border-stone-300 rounded-lg focus:outline-none focus:border-slate-700"
-                />
-                <button
-                  type="submit"
-                  className="px-4 py-2 bg-slate-800 text-white rounded-lg hover:bg-slate-700 flex items-center gap-1 text-xs"
-                >
-                  <Send className="w-3.5 h-3.5" /> 送出
-                </button>
-              </form>
-            </>
-          ) : (
-            <div className="flex-1 flex items-center justify-center text-xs text-slate-400 p-8">
-              選擇左側已解鎖好友以開始對話
-            </div>
-          )}
-        </div>
-      </div>
+                    <div className="flex items-center justify-between text-xs pt-2 border-t border-stone-100">
+                      <span className="text-slate-500 font-medium">Instagram</span>
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono font-semibold text-slate-900">
+                          {peer.ig_account || '未設定'}
+                        </span>
+                        {peer.ig_account && (
+                          <button
+                            onClick={() => handleCopy(peer.ig_account)}
+                            className="px-2 py-1 text-[11px] bg-slate-800 text-white rounded-md hover:bg-slate-700 flex items-center gap-1"
+                          >
+                            {copiedText === peer.ig_account ? (
+                              <>
+                                <CheckCheck className="w-3 h-3" /> 已複製
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="w-3 h-3" /> 複製
+                              </>
+                            )}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
 
-      {/* 私有社交備忘錄（黑名單提示區） */}
-      {myBlacklistEntries.length > 0 && (
+      {/* 區塊三：靜音折疊與私有社交備忘錄 */}
+      {myMuteEntries.length > 0 && (
         <section className="bg-stone-100 border border-stone-200 rounded-2xl p-4 space-y-2">
           <div className="text-xs font-semibold text-slate-700 flex items-center gap-1.5">
-            <ShieldAlert className="w-4 h-4 text-rose-600" /> 個人黑名單與私有社交備忘錄（僅自己可見）
+            <ShieldAlert className="w-4 h-4 text-amber-600" />
+            靜音折疊名單與私有社交備忘錄（僅自己可見）
           </div>
-          {myBlacklistEntries.map((b) => {
-            const target = getUser(b.blocked_id);
+          {myMuteEntries.map((entry) => {
+            const target = getUser(entry.target_id);
             return (
               <div
-                key={b.blocked_id}
+                key={entry.target_id}
                 className="p-3 bg-white border border-stone-200 rounded-xl flex items-center justify-between text-xs"
               >
                 <div>
                   <span className="font-medium text-slate-900">{target?.nickname}</span>
-                  <span className="text-slate-400 ml-2">備忘：{b.private_memo}</span>
-                  <div className="text-[11px] text-rose-600 mt-0.5">
-                    影子封鎖生效中：對方仍可送出訊息，但後端已靜默阻斷所有推送與邀請。
+                  <span className="text-slate-500 ml-2">備忘：{entry.private_memo}</span>
+                  <div className="text-[11px] text-amber-700 mt-0.5">
+                    靜音折疊生效中：已關閉該對象的邀請通知與已讀回執，避免實體課堂見面尷尬。
                   </div>
                 </div>
                 <button
-                  onClick={() => unblockUser(currentUser.user_id, b.blocked_id)}
-                  className="px-2.5 py-1 border border-stone-300 rounded-lg hover:bg-stone-100 flex items-center gap-1"
+                  onClick={() => unmuteUser(currentUser.user_id, entry.target_id)}
+                  className="px-2.5 py-1 border border-stone-300 rounded-lg hover:bg-stone-100 flex items-center gap-1 shrink-0"
                 >
-                  <Unlock className="w-3 h-3" /> 解除
+                  <Unlock className="w-3 h-3" /> 解除靜音
                 </button>
               </div>
             );
@@ -246,34 +290,34 @@ export default function ChatPage({ db, currentUser }) {
         </section>
       )}
 
-      {/* 單向影子封鎖確認視窗 */}
-      {showBlockModal && (
+      {/* 靜音折疊確認視窗 */}
+      {showMuteModal && (
         <div className="fixed inset-0 bg-slate-900/40 flex items-center justify-center p-4 z-50">
           <div className="bg-white rounded-2xl max-w-sm w-full p-5 space-y-4 shadow-lg">
             <h3 className="text-sm font-semibold text-slate-900">
-              對「{showBlockModal.nickname}」啟動單向影子封鎖
+              對「{showMuteModal.nickname}」開啟靜音折疊 (Silent Mute)
             </h3>
             <p className="text-xs text-slate-600 leading-relaxed">
-              確認後，你的聊天室將立即隱藏，且未來對方的雙盲邀請會自動落入黑洞；對方不會收到任何封鎖通知，仍可正常傳訊但訊息不會推送給你。
+              開啟後，系統將關閉對方的推播通知與已讀狀態，並將其後續互動收進折疊資料夾。既能防止打擾，也能避免同校同學在實體課堂碰面時產生被封鎖的尷尬。
             </p>
             <input
               value={memoInput}
               onChange={(e) => setMemoInput(e.target.value)}
-              placeholder="選填私有備忘錄（例：分組聯絡不回，避免誤按讚）"
+              placeholder="選填私有備忘錄（例：作息不合、暫不組隊）"
               className="w-full px-3 py-2 text-xs border border-stone-300 rounded-lg"
             />
             <div className="flex justify-end gap-2">
               <button
-                onClick={() => setShowBlockModal(null)}
+                onClick={() => setShowMuteModal(null)}
                 className="px-3 py-1.5 text-xs border border-stone-300 rounded-lg"
               >
                 取消
               </button>
               <button
-                onClick={confirmShadowBlock}
-                className="px-3 py-1.5 text-xs bg-rose-700 text-white rounded-lg hover:bg-rose-600"
+                onClick={confirmSilentMute}
+                className="px-3 py-1.5 text-xs bg-slate-800 text-white rounded-lg hover:bg-slate-700"
               >
-                確認影子封鎖
+                確認靜音折疊
               </button>
             </div>
           </div>

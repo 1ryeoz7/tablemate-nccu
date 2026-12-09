@@ -1,4 +1,4 @@
-const STORAGE_KEY = 'tablemate_nccu_db_v1';
+﻿const STORAGE_KEY = 'tablemate_nccu_db_v2';
 
 export const TIME_SLOT_OPTIONS = [
   { id: 'MON_3', label: '一 3 (10:10)' },
@@ -22,14 +22,18 @@ const INITIAL_DB = {
       department: '資訊管理學系 二年級',
       bio: '喜歡排球、找一起做系統分析專案和讀書的夥伴。',
       interests: ['系統分析', '排球', '咖啡廳讀書'],
+      line_id: 'ruoyu_nccu',
+      ig_account: '@ruoyu.volley',
     },
     {
       user_id: 'u_b',
-      nccu_email: '113306002@g.nccu.edu.tw',
+      nccu_email: '114306017@g.nccu.edu.tw',
       nickname: '以珊',
       department: '資訊管理學系 二年級',
       bio: '期末趕工中，歡迎同課同學交流考古題與筆記！',
       interests: ['UI設計', '電影', '手搖微糖'],
+      line_id: 'yishan_0402',
+      ig_account: '@yishan.mis',
     },
     {
       user_id: 'u_c',
@@ -38,6 +42,8 @@ const INITIAL_DB = {
       department: '金融學系 二年級',
       bio: '修很多商院的課，求統計學大神救命。',
       interests: ['量化分析', '重訓', '桌遊'],
+      line_id: 'azhe_fin99',
+      ig_account: '@azhe.gym',
     },
   ],
   courses: [
@@ -63,7 +69,7 @@ const INITIAL_DB = {
       course_code: '302011001',
       course_name: '財務管理（測試衝堂用）',
       professor: '王教授',
-      time_slots: ['TUE_6'], // 與系統分析與設計衝堂
+      time_slots: ['TUE_6'],
     },
   ],
   userCourses: [
@@ -71,7 +77,6 @@ const INITIAL_DB = {
     { user_id: 'u_b', course_id: 'c_sad' },
     { user_id: 'u_c', course_id: 'c_sad' },
   ],
-  // thread_tokens 隔離真實 user_id，同使用者跨討論串會有不同 display_uuid
   threadTokens: [
     { token_id: 'tk_1', thread_id: 'th_1', user_id: 'u_b', display_uuid: '匿名 #B4F2' },
     { token_id: 'tk_2', thread_id: 'th_1', user_id: 'u_c', display_uuid: '匿名 #C9A1' },
@@ -105,8 +110,7 @@ const INITIAL_DB = {
     },
   ],
   matchesInvites: [],
-  messages: [],
-  blockList: [], // { blocker_id, blocked_id, private_memo }
+  muteList: [], // { owner_id, target_id, is_muted, private_memo }
 };
 
 export function loadDB() {
@@ -213,7 +217,6 @@ export function createAndEnrollCourse(userId, { course_code, course_name, profes
 
   const enrollResult = enrollCourse(userId, newCourse.course_id);
   if (!enrollResult.ok) {
-    // 衝堂時仍保留課程或回滾，此處直接回滾避免髒資料
     const rollbackDB = loadDB();
     rollbackDB.courses = rollbackDB.courses.filter((c) => c.course_id !== newCourse.course_id);
     saveDB(rollbackDB);
@@ -222,7 +225,7 @@ export function createAndEnrollCourse(userId, { course_code, course_name, profes
   return { ok: true, course: newCourse };
 }
 
-// 3. 匿名發文（自動配發單串 UUID + 敏感字遮蔽）
+// 3. 匿名發文
 export function createAnonymousPost(userId, courseId, title, content) {
   const db = loadDB();
   const threadId = `th_${Date.now()}`;
@@ -246,7 +249,7 @@ export function createAnonymousPost(userId, courseId, title, content) {
   return { ok: true, post };
 }
 
-// 4. 推 / 噓 / 檢舉（淨噓 >= 5 或 檢舉 >= 3 自動折疊，絕不誤刪）
+// 4. 推 / 噓 / 檢舉自動折疊
 export function reactToPost(postId, action) {
   const db = loadDB();
   const post = db.posts.find((p) => p.post_id === postId);
@@ -262,7 +265,7 @@ export function reactToPost(postId, action) {
   saveDB(db);
 }
 
-// 5. 發送雙盲邀請（含每週 3 次配額 + 黑洞抑制引擎）
+// 5. 發送雙盲邀請（含每週 3 次配額 + 靜音折疊判定）
 export function sendDoubleBlindInvite(senderId, targetTokenId) {
   const db = loadDB();
   const token = db.threadTokens.find((t) => t.token_id === targetTokenId);
@@ -282,14 +285,12 @@ export function sendDoubleBlindInvite(senderId, targetTokenId) {
       (m.sender_id === token.user_id && m.receiver_id === senderId)
   );
   if (alreadyExists) {
-    return { ok: false, error: '你已對該同學送出過邀請或已成為好友。' };
+    return { ok: false, error: '你已對該同學送出過邀請或已成功解鎖聯絡方式。' };
   }
 
-  // 黑洞判定：雙方任一方向存在黑名單關係，強制靜默抑制
-  const isBlocked = db.blockList.some(
-    (b) =>
-      (b.blocker_id === senderId && b.blocked_id === token.user_id) ||
-      (b.blocker_id === token.user_id && b.blocked_id === senderId)
+  // 檢查接收方是否已對發送方開啟「靜音折疊 (Silent Mute)」
+  const isMuted = db.muteList.some(
+    (m) => m.owner_id === token.user_id && m.target_id === senderId && m.is_muted
   );
 
   db.matchesInvites.push({
@@ -297,76 +298,53 @@ export function sendDoubleBlindInvite(senderId, targetTokenId) {
     sender_id: senderId,
     receiver_id: token.user_id,
     source_type: 'double_blind',
-    status: isBlocked ? 'suppressed' : 'pending',
+    status: 'pending',
+    is_muted: isMuted,
     display_label: token.display_uuid,
     created_at: '剛剛',
   });
   saveDB(db);
 
-  // 無論是否落入黑洞，發送者皆收到相同回饋（維持假倒數）
   return {
     ok: true,
-    message: '雙盲邀請已送出！若對方於 72 小時內同意，雙方將解鎖實名卡片。',
+    message: '雙盲邀請已送出！若對方同意公開，將同步解鎖彼此的 LINE / IG 聯絡資訊。',
   };
 }
 
-// 6. 回應雙盲邀請
+// 6. 回應雙盲邀請（同意後解鎖雙方實名與 LINE / IG）
 export function respondInvite(matchId, accept) {
   const db = loadDB();
   const match = db.matchesInvites.find((m) => m.match_id === matchId);
   if (!match) return;
   match.status = accept ? 'matched' : 'declined';
+  match.is_muted = false;
   saveDB(db);
 }
 
-// 7. 單向影子封鎖（含私有社交備忘錄）
-export function shadowBlockUser(blockerId, blockedId, memo = '') {
+// 7. 靜音折疊與私有社交備忘錄（取代單向影子封鎖）
+export function muteUser(ownerId, targetId, memo = '') {
   const db = loadDB();
-  const exists = db.blockList.find(
-    (b) => b.blocker_id === blockerId && b.blocked_id === blockedId
+  const exists = db.muteList.find(
+    (m) => m.owner_id === ownerId && m.target_id === targetId
   );
   if (exists) {
-    exists.private_memo = memo;
+    exists.is_muted = true;
+    exists.private_memo = memo || exists.private_memo;
   } else {
-    db.blockList.push({
-      blocker_id: blockerId,
-      blocked_id: blockedId,
-      block_type: 'shadow_block',
-      private_memo: memo || '已啟動單向影子封鎖',
+    db.muteList.push({
+      owner_id: ownerId,
+      target_id: targetId,
+      is_muted: true,
+      private_memo: memo || '已開啟靜音折疊（關閉通知並收入折疊夾）',
     });
   }
   saveDB(db);
 }
 
-export function unblockUser(blockerId, blockedId) {
+export function unmuteUser(ownerId, targetId) {
   const db = loadDB();
-  db.blockList = db.blockList.filter(
-    (b) => !(b.blocker_id === blockerId && b.blocked_id === blockedId)
+  db.muteList = db.muteList.filter(
+    (m) => !(m.owner_id === ownerId && m.target_id === targetId)
   );
-  saveDB(db);
-}
-
-// 8. 傳送私訊（自動執行單向影子封鎖標記）
-export function sendPrivateMessage(matchId, senderId, content) {
-  if (!content.trim()) return;
-  const db = loadDB();
-  const match = db.matchesInvites.find((m) => m.match_id === matchId);
-  if (!match) return;
-
-  const receiverId = match.sender_id === senderId ? match.receiver_id : match.sender_id;
-
-  // 若接收者已封鎖發送者，寫入資料庫但標記為 is_shadow_blocked = true
-  const isShadowBlocked = db.blockList.some(
-    (b) => b.blocker_id === receiverId && b.blocked_id === senderId
-  );
-
-  db.messages.push({
-    msg_id: `msg_${Date.now()}`,
-    match_id: matchId,
-    sender_id: senderId,
-    content: content.trim(),
-    is_shadow_blocked: isShadowBlocked,
-    created_at: new Date().toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit' }),
-  });
   saveDB(db);
 }

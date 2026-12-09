@@ -1,5 +1,5 @@
--- ==========================================
--- TableMate 課伴 — 核心資料表 (對應 ERD & D1-D9)
+﻿-- ==========================================
+-- TableMate 課伴 — 核心資料表 (MVP 精簡定案版 D1-D8)
 -- ==========================================
 
 -- 1. 使用者資料檔 (D1)
@@ -10,18 +10,20 @@ create table if not exists public.users (
   department text not null default '資訊管理學系',
   bio text default '',
   interests text[] default '{}',
+  line_id text default '',
+  ig_account text default '',
   account_status text not null default 'active' check (account_status in ('active', 'suspended')),
   created_at timestamptz default now()
 );
 
--- 2. 課程總表 (D6) — 複合唯一鍵防止髒資料碎片化
+-- 2. 課程總表 (D5) — 複合唯一鍵防止髒資料碎片化
 create table if not exists public.courses (
   course_id uuid primary key default gen_random_uuid(),
   semester text not null default '115-1',
   course_code text not null,
   course_name text not null,
   professor text not null,
-  time_slots text[] not null, -- 標準化陣列如 {'TUE_5','TUE_6'}
+  time_slots text[] not null,
   created_by uuid references public.users(user_id),
   created_at timestamptz default now(),
   unique (semester, course_code, time_slots)
@@ -44,7 +46,7 @@ create table if not exists public.thread_tokens (
   unique (thread_id, user_id)
 );
 
--- 5. 課程匿名討論串與留言 (D7)
+-- 5. 課程匿名討論串與留言 (D6)
 create table if not exists public.posts (
   post_id uuid primary key default gen_random_uuid(),
   thread_id uuid not null default gen_random_uuid(),
@@ -59,37 +61,28 @@ create table if not exists public.posts (
   created_at timestamptz default now()
 );
 
--- 6. 配對與雙盲邀請檔 (D2)
+-- 6. 配對與雙盲聯絡解鎖檔 (D2)
 create table if not exists public.matches_invites (
   match_id uuid primary key default gen_random_uuid(),
   sender_id uuid not null references public.users(user_id),
   receiver_id uuid not null references public.users(user_id),
   source_type text not null check (source_type in ('card_like', 'double_blind')),
-  status text not null default 'pending' check (status in ('pending', 'matched', 'suppressed', 'declined')),
+  status text not null default 'pending' check (status in ('pending', 'matched', 'declined')),
+  is_muted boolean not null default false,
   created_at timestamptz default now()
 );
 
--- 7. 私人訊息記錄檔 (D4)
-create table if not exists public.messages (
-  msg_id uuid primary key default gen_random_uuid(),
-  match_id uuid not null references public.matches_invites(match_id) on delete cascade,
-  sender_id uuid not null references public.users(user_id),
-  content text not null,
-  is_shadow_blocked boolean not null default false,
-  created_at timestamptz default now()
-);
-
--- 8. 個人封鎖關係檔 (D9)
-create table if not exists public.block_list (
-  blocker_id uuid references public.users(user_id) on delete cascade,
-  blocked_id uuid references public.users(user_id) on delete cascade,
-  block_type text not null default 'shadow_block' check (block_type in ('shadow_block', 'thread_mute')),
+-- 7. 靜音折疊與私有社交備忘錄檔 (D8)
+create table if not exists public.mute_list (
+  owner_id uuid references public.users(user_id) on delete cascade,
+  target_id uuid references public.users(user_id) on delete cascade,
+  is_muted boolean not null default true,
   private_memo text default '',
   created_at timestamptz default now(),
-  primary key (blocker_id, blocked_id)
+  primary key (owner_id, target_id)
 );
 
--- 9. 檢舉審核檔 (D5) 與 系統敏感字庫 (D8)
+-- 8. 檢舉審核檔 (D4) 與 系統敏感字庫 (D7)
 create table if not exists public.reports (
   report_id uuid primary key default gen_random_uuid(),
   reporter_id uuid not null references public.users(user_id),
@@ -108,14 +101,12 @@ create table if not exists public.sensitive_keywords (
 -- 安全隔離 View 與 RLS 權限規則
 -- ==========================================
 alter table public.thread_tokens enable row level security;
-alter table public.messages enable row level security;
-alter table public.block_list enable row level security;
+alter table public.mute_list enable row level security;
+alter table public.matches_invites enable row level security;
 
--- 嚴禁前端直接查詢他人的 thread_tokens（阻斷 F12 肉搜）
 create policy "Users can only view own thread tokens"
   on public.thread_tokens for select using (auth.uid() = user_id);
 
--- 公開匿名貼文檢視表（只回傳 display_uuid，完全隔離 user_id）
 create or replace view public.anonymous_posts_view as
 select
   p.post_id, p.thread_id, p.course_id, p.token_id,
@@ -124,24 +115,12 @@ select
 from public.posts p
 join public.thread_tokens t on p.token_id = t.token_id;
 
--- 單向影子封鎖 RLS：發送者自己永遠看得到訊息，封鎖者絕對看不到 is_shadow_blocked = true 的訊息
-create policy "Shadowban message isolation"
-  on public.messages for select
-  using (
-    auth.uid() = sender_id
-    or (
-      is_shadow_blocked = false
-      and exists (
-        select 1 from public.matches_invites m
-        where m.match_id = messages.match_id
-          and m.status = 'matched'
-          and (m.sender_id = auth.uid() or m.receiver_id = auth.uid())
-      )
-    )
-  );
+create policy "Users manage own mute list"
+  on public.mute_list for all using (auth.uid() = owner_id);
 
-create policy "Users manage own block list"
-  on public.block_list for all using (auth.uid() = blocker_id);
+create policy "Users view own matches"
+  on public.matches_invites for select
+  using (auth.uid() = sender_id or auth.uid() = receiver_id);
 
 -- ==========================================
 -- 核心防禦 RPC（原子性 Transaction）
@@ -159,7 +138,7 @@ begin
   from public.user_courses uc
   join public.courses c on uc.course_id = c.course_id
   where uc.user_id = auth.uid()
-    and c.time_slots && v_target_slots -- 陣列交集運算子
+    and c.time_slots && v_target_slots
   limit 1;
 
   if v_conflict_name is not null then
@@ -190,13 +169,13 @@ begin
 end;
 $$;
 
--- RPC 3：雙盲邀請與黑洞抑制引擎
+-- RPC 3：雙盲邀請與靜音折疊引擎
 create or replace function public.send_double_blind_invite(p_target_token_id uuid)
 returns jsonb language plpgsql security definer as $$
 declare
   v_target_user uuid;
   v_weekly_count int;
-  v_is_blocked boolean;
+  v_is_muted boolean;
 begin
   select user_id into v_target_user from public.thread_tokens where token_id = p_target_token_id;
   if v_target_user = auth.uid() then
@@ -210,19 +189,14 @@ begin
     return jsonb_build_object('ok', false, 'error', '本週雙盲邀請配額（3次）已用盡');
   end if;
 
-  select exists (
-    select 1 from public.block_list
-    where (blocker_id = auth.uid() and blocked_id = v_target_user)
-       or (blocker_id = v_target_user and blocked_id = auth.uid())
-  ) into v_is_blocked;
+  select coalesce((
+    select is_muted from public.mute_list
+    where owner_id = v_target_user and target_id = auth.uid()
+  ), false) into v_is_muted;
 
-  insert into public.matches_invites(sender_id, receiver_id, source_type, status)
-  values (
-    auth.uid(), v_target_user, 'double_blind',
-    case when v_is_blocked then 'suppressed' else 'pending' end
-  );
+  insert into public.matches_invites(sender_id, receiver_id, source_type, status, is_muted)
+  values (auth.uid(), v_target_user, 'double_blind', 'pending', v_is_muted);
 
-  -- 無論是否觸發黑洞，前端皆回傳成功與假倒數
-  return jsonb_build_object('ok', true, 'expires_in_hours', 72);
+  return jsonb_build_object('ok', true, 'expires_in_hours', 24);
 end;
 $$;
