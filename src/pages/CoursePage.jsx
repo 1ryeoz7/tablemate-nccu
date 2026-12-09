@@ -1,9 +1,10 @@
-import React, { useState, useEffect } from 'react';
-import { Search, Plus, AlertTriangle, Check, BookOpen } from 'lucide-react';
+﻿import React, { useState, useEffect } from 'react';
+import { Search, Plus, AlertTriangle, Check, BookOpen, Heart, Users, ShieldAlert } from 'lucide-react';
 import {
   TIME_SLOT_OPTIONS,
   enrollCourse,
   createAndEnrollCourse,
+  likeClassmateCard,
 } from '../lib/demoStore';
 
 export default function CoursePage({ db, currentUser, onOpenThread }) {
@@ -12,7 +13,6 @@ export default function CoursePage({ db, currentUser, onOpenThread }) {
   const [showCreate, setShowCreate] = useState(false);
   const [feedback, setFeedback] = useState(null);
 
-  // 隨需建課表單狀態
   const [form, setForm] = useState({
     course_code: '',
     course_name: '',
@@ -20,7 +20,6 @@ export default function CoursePage({ db, currentUser, onOpenThread }) {
     time_slots: [],
   });
 
-  // 前端 Debounce 防抖（300ms）防禦查詢風暴
   useEffect(() => {
     const timer = setTimeout(() => setDebouncedQuery(query.trim()), 300);
     return () => clearTimeout(timer);
@@ -31,6 +30,16 @@ export default function CoursePage({ db, currentUser, onOpenThread }) {
     .map((uc) => uc.course_id);
 
   const myCourses = db.courses.filter((c) => myCourseIds.includes(c.course_id));
+
+  // 找出所有與我有「共同修課」的同堂課同學（實名卡片區）
+  const classmateIds = [
+    ...new Set(
+      db.userCourses
+        .filter((uc) => myCourseIds.includes(uc.course_id) && uc.user_id !== currentUser.user_id)
+        .map((uc) => uc.user_id)
+    ),
+  ];
+  const classmates = db.users.filter((u) => classmateIds.includes(u.user_id));
 
   const searchResults = db.courses.filter((c) => {
     if (!debouncedQuery) return true;
@@ -47,6 +56,15 @@ export default function CoursePage({ db, currentUser, onOpenThread }) {
     setFeedback(
       res.ok
         ? { type: 'success', text: '已成功加入課表並解鎖該課程匿名討論串！' }
+        : { type: 'error', text: res.error }
+    );
+  };
+
+  const handleLikeCard = (targetUserId) => {
+    const res = likeClassmateCard(currentUser.user_id, targetUserId);
+    setFeedback(
+      res.ok
+        ? { type: 'success', text: res.message }
         : { type: 'error', text: res.error }
     );
   };
@@ -94,7 +112,7 @@ export default function CoursePage({ db, currentUser, onOpenThread }) {
         </div>
       )}
 
-      {/* 我的課表 */}
+      {/* 區塊一：我的課表 */}
       <section className="bg-white border border-stone-200 rounded-2xl p-5">
         <h2 className="text-sm font-semibold text-slate-900 mb-3 flex items-center gap-2">
           <BookOpen className="w-4 h-4 text-slate-500" /> 我的 115-1 課表（共 {myCourses.length} 門）
@@ -127,7 +145,99 @@ export default function CoursePage({ db, currentUser, onOpenThread }) {
         )}
       </section>
 
-      {/* 防抖搜尋與重複字推薦 */}
+      {/* 區塊二：同堂課實名卡片互讚配對（補齊第二階段核心規格） */}
+      {classmates.length > 0 && (
+        <section className="bg-white border border-stone-200 rounded-2xl p-5 space-y-3">
+          <div>
+            <h2 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
+              <Users className="w-4 h-4 text-slate-500" /> 同堂課成員實名卡片（互相按讚解鎖 LINE / IG）
+            </h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              系統自動高亮共同修習課程；雙方皆按讚後即時解鎖外部社群聯絡方式。
+            </p>
+          </div>
+          <div className="grid sm:grid-cols-2 gap-3">
+            {classmates.map((mate) => {
+              const sharedCourses = myCourses.filter((c) =>
+                db.userCourses.some((uc) => uc.user_id === mate.user_id && uc.course_id === c.course_id)
+              );
+              const myMemo = db.muteList.find(
+                (m) => m.owner_id === currentUser.user_id && m.target_id === mate.user_id
+              );
+              const existingMatch = db.matchesInvites.find(
+                (m) =>
+                  (m.sender_id === currentUser.user_id && m.receiver_id === mate.user_id) ||
+                  (m.sender_id === mate.user_id && m.receiver_id === currentUser.user_id)
+              );
+
+              return (
+                <div
+                  key={mate.user_id}
+                  className="p-4 border border-stone-200 rounded-xl bg-stone-50/60 flex flex-col justify-between space-y-3"
+                >
+                  <div>
+                    <div className="flex items-center justify-between">
+                      <span className="font-semibold text-sm text-slate-900">{mate.nickname}</span>
+                      <span className="text-[11px] text-slate-500">{mate.department}</span>
+                    </div>
+                    <p className="text-xs text-slate-600 mt-1.5">{mate.bio}</p>
+
+                    {/* 共同修課高亮標籤 */}
+                    <div className="flex flex-wrap gap-1.5 mt-2.5">
+                      {sharedCourses.map((sc) => (
+                        <span
+                          key={sc.course_id}
+                          className="px-2 py-0.5 text-[11px] bg-slate-800 text-white rounded-md"
+                        >
+                          同課：{sc.course_name}
+                        </span>
+                      ))}
+                      {mate.interests?.map((tag) => (
+                        <span
+                          key={tag}
+                          className="px-2 py-0.5 text-[11px] bg-white border border-stone-200 text-slate-600 rounded-md"
+                        >
+                          #{tag}
+                        </span>
+                      ))}
+                    </div>
+
+                    {/* 私有社交備忘錄警示（僅自己可見） */}
+                    {myMemo && (
+                      <div className="mt-2.5 px-2.5 py-1.5 bg-amber-50 border border-amber-200 rounded-lg text-[11px] text-amber-800 flex items-center gap-1.5">
+                        <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
+                        <span>私有備忘：{myMemo.private_memo}</span>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="pt-2 border-t border-stone-200/70 flex justify-end">
+                    {existingMatch?.status === 'matched' ? (
+                      <span className="text-xs text-emerald-700 font-medium">
+                        ✓ 已互讚解鎖（請至「雙盲配對與聯絡解鎖」查看 LINE / IG）
+                      </span>
+                    ) : existingMatch?.sender_id === currentUser.user_id ? (
+                      <span className="text-xs text-slate-400">已送出按讚，等待對方回應</span>
+                    ) : (
+                      <button
+                        onClick={() => handleLikeCard(mate.user_id)}
+                        className="px-3 py-1.5 text-xs bg-slate-800 text-white rounded-lg hover:bg-slate-700 flex items-center gap-1.5 transition"
+                      >
+                        <Heart className="w-3.5 h-3.5" />
+                        {existingMatch?.receiver_id === currentUser.user_id
+                          ? '對方已對你按讚！回讚立即解鎖'
+                          : '按讚認識'}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {/* 區塊三：防抖搜尋與隨需加課 */}
       <section className="bg-white border border-stone-200 rounded-2xl p-5">
         <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
           <div>

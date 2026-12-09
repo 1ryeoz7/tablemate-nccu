@@ -1,30 +1,44 @@
-import React, { useState } from 'react';
-import { Shield, Mail, ArrowRight } from 'lucide-react';
+﻿import React, { useState } from 'react';
+import { Shield, Mail, Lock, ArrowRight } from 'lucide-react';
+import { supabase, isSupabaseConfigured } from '../lib/supabaseClient';
 
 export default function LoginPage({ users, onLogin }) {
   const [email, setEmail] = useState('113306001@g.nccu.edu.tw');
-  const [otpSent, setOtpSent] = useState(false);
-  const [otp, setOtp] = useState('');
+  const [password, setPassword] = useState('');
+  const [isSignUp, setIsSignUp] = useState(false);
+  const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
-  const handleSendOtp = (e) => {
+  const handleCloudAuth = async (e) => {
     e.preventDefault();
     setError('');
     if (!/@(g\.)?nccu\.edu\.tw$/i.test(email.trim())) {
       setError('僅限政治大學校園信箱（@nccu.edu.tw 或 @g.nccu.edu.tw）註冊登入。');
       return;
     }
-    setOtpSent(true);
-  };
-
-  const handleVerify = (e) => {
-    e.preventDefault();
-    if (otp.trim().length !== 6) {
-      setError('請輸入 6 位數 OTP 驗證碼（Demo 模式輸入任意 6 碼如 123456 即可）。');
+    if (!isSupabaseConfigured) {
+      setError('尚未偵測到 .env 設定，請使用下方 Demo 快捷登入。');
       return;
     }
-    const matched = users.find((u) => u.nccu_email.toLowerCase() === email.trim().toLowerCase());
-    onLogin(matched ? matched.user_id : users[0].user_id);
+    if (password.length < 6) {
+      setError('密碼長度需至少 6 碼。');
+      return;
+    }
+
+    setLoading(true);
+    try {
+      const { data, error: authErr } = isSignUp
+        ? await supabase.auth.signUp({ email: email.trim(), password })
+        : await supabase.auth.signInWithPassword({ email: email.trim(), password });
+
+      if (authErr) {
+        setError(authErr.message);
+      } else if (data?.user) {
+        onLogin(data.user.id, data.user.email);
+      }
+    } finally {
+      setLoading(false);
+    }
   };
 
   return (
@@ -40,62 +54,61 @@ export default function LoginPage({ users, onLogin }) {
           </div>
         </div>
 
-        <p className="text-sm text-slate-600 mb-6 leading-relaxed">
-          透過校園信箱認證確保 100% 在校學生。低門檻匿名問課業、雙盲授權安心交友。
-        </p>
-
-        {!otpSent ? (
-          <form onSubmit={handleSendOtp} className="space-y-4">
-            <div>
-              <label className="block text-xs font-medium text-slate-600 mb-1.5">
-                政大校園信箱
-              </label>
-              <div className="relative">
-                <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
-                <input
-                  type="email"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="學號@g.nccu.edu.tw"
-                  className="w-full pl-9 pr-3 py-2.5 text-sm border border-stone-300 rounded-lg focus:outline-none focus:border-slate-700"
-                />
-              </div>
+        <form onSubmit={handleCloudAuth} className="space-y-4">
+          <div>
+            <label className="block text-xs font-medium text-slate-600 mb-1.5">
+              政大校園信箱（Supabase 雲端驗證）
+            </label>
+            <div className="relative">
+              <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
+              <input
+                type="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="學號@g.nccu.edu.tw"
+                className="w-full pl-9 pr-3 py-2.5 text-sm border border-stone-300 rounded-lg focus:outline-none focus:border-slate-700"
+              />
             </div>
-            {error && <p className="text-xs text-rose-600">{error}</p>}
-            <button
-              type="submit"
-              className="w-full py-2.5 bg-slate-800 hover:bg-slate-700 text-white text-sm font-medium rounded-lg flex items-center justify-center gap-2 transition"
-            >
-              寄送 6 位數驗證碼 <ArrowRight className="w-4 h-4" />
-            </button>
-          </form>
-        ) : (
-          <form onSubmit={handleVerify} className="space-y-4">
-            <div className="p-3 bg-stone-100 rounded-lg text-xs text-slate-600">
-              驗證碼已發送至 <span className="font-medium text-slate-900">{email}</span>
-              <br />
-              （Demo 測試碼：<span className="font-mono font-semibold">123456</span>）
-            </div>
-            <input
-              type="text"
-              maxLength={6}
-              value={otp}
-              onChange={(e) => setOtp(e.target.value)}
-              placeholder="輸入 6 位數 OTP"
-              className="w-full px-3 py-2.5 text-center tracking-widest font-mono text-base border border-stone-300 rounded-lg focus:outline-none focus:border-slate-700"
-            />
-            {error && <p className="text-xs text-rose-600">{error}</p>}
-            <button
-              type="submit"
-              className="w-full py-2.5 bg-slate-800 hover:bg-slate-700 text-white text-sm font-medium rounded-lg transition"
-            >
-              驗證並進入平台
-            </button>
-          </form>
-        )}
+          </div>
 
-        <div className="mt-8 pt-5 border-t border-stone-200">
-          <p className="text-xs text-slate-400 mb-2.5">課堂發表快捷登入（略過 OTP）：</p>
+          <div>
+            <label className="block text-xs font-medium text-slate-600 mb-1.5">密碼（至少 6 碼）</label>
+            <div className="relative">
+              <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
+              <input
+                type="password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="輸入密碼"
+                className="w-full pl-9 pr-3 py-2.5 text-sm border border-stone-300 rounded-lg focus:outline-none focus:border-slate-700"
+              />
+            </div>
+          </div>
+
+          {error && <p className="text-xs text-rose-600">{error}</p>}
+
+          <button
+            type="submit"
+            disabled={loading}
+            className="w-full py-2.5 bg-slate-800 hover:bg-slate-700 text-white text-sm font-medium rounded-lg flex items-center justify-center gap-2 transition"
+          >
+            {loading ? '驗證中...' : isSignUp ? '註冊政大帳號並登入' : '登入雲端平台'}
+            <ArrowRight className="w-4 h-4" />
+          </button>
+
+          <div className="text-center">
+            <button
+              type="button"
+              onClick={() => setIsSignUp(!isSignUp)}
+              className="text-xs text-slate-500 underline hover:text-slate-800"
+            >
+              {isSignUp ? '已有帳號？切換為登入' : '首次使用？點此註冊新帳號'}
+            </button>
+          </div>
+        </form>
+
+        <div className="mt-7 pt-5 border-t border-stone-200">
+          <p className="text-xs text-slate-400 mb-2.5">課堂發表離線快捷登入（Local Demo）：</p>
           <div className="grid grid-cols-2 gap-2">
             {users.slice(0, 2).map((u) => (
               <button

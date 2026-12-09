@@ -110,7 +110,7 @@ const INITIAL_DB = {
     },
   ],
   matchesInvites: [],
-  muteList: [], // { owner_id, target_id, is_muted, private_memo }
+  muteList: [],
 };
 
 export function loadDB() {
@@ -161,7 +161,6 @@ function getOrCreateToken(db, threadId, userId) {
   return token;
 }
 
-// 1. 衝堂檢查並加課
 export function enrollCourse(userId, courseId) {
   const db = loadDB();
   if (db.userCourses.some((uc) => uc.user_id === userId && uc.course_id === courseId)) {
@@ -191,7 +190,6 @@ export function enrollCourse(userId, courseId) {
   return { ok: true };
 }
 
-// 2. 隨需建課並自動檢查衝堂
 export function createAndEnrollCourse(userId, { course_code, course_name, professor, time_slots }) {
   const db = loadDB();
   if (!course_code.trim() || !course_name.trim() || !professor.trim() || time_slots.length === 0) {
@@ -225,7 +223,6 @@ export function createAndEnrollCourse(userId, { course_code, course_name, profes
   return { ok: true, course: newCourse };
 }
 
-// 3. 匿名發文
 export function createAnonymousPost(userId, courseId, title, content) {
   const db = loadDB();
   const threadId = `th_${Date.now()}`;
@@ -249,7 +246,6 @@ export function createAnonymousPost(userId, courseId, title, content) {
   return { ok: true, post };
 }
 
-// 4. 推 / 噓 / 檢舉自動折疊
 export function reactToPost(postId, action) {
   const db = loadDB();
   const post = db.posts.find((p) => p.post_id === postId);
@@ -265,7 +261,58 @@ export function reactToPost(postId, action) {
   saveDB(db);
 }
 
-// 5. 發送雙盲邀請（含每週 3 次配額 + 靜音折疊判定）
+// 實名同課卡片互讚配對 (source_type = 'card_like')
+export function likeClassmateCard(senderId, receiverId) {
+  const db = loadDB();
+  if (senderId === receiverId) return { ok: false, error: '無法對自己按讚' };
+
+  // 檢查對方是否已先對我按讚（若已存在對方發出的 pending 請求，直接升級為 matched！）
+  const reversePending = db.matchesInvites.find(
+    (m) => m.sender_id === receiverId && m.receiver_id === senderId && m.status === 'pending'
+  );
+  if (reversePending) {
+    reversePending.status = 'matched';
+    reversePending.is_muted = false;
+    saveDB(db);
+    return {
+      ok: true,
+      matched: true,
+      message: '雙方互讚配對成功！已即時解鎖彼此的 LINE ID 與 IG 帳號。',
+    };
+  }
+
+  const alreadyExists = db.matchesInvites.some(
+    (m) =>
+      (m.sender_id === senderId && m.receiver_id === receiverId) ||
+      (m.sender_id === receiverId && m.receiver_id === senderId)
+  );
+  if (alreadyExists) {
+    return { ok: false, error: '你已對該同學送出過按讚或已解鎖聯絡方式。' };
+  }
+
+  const isMuted = db.muteList.some(
+    (m) => m.owner_id === receiverId && m.target_id === senderId && m.is_muted
+  );
+
+  db.matchesInvites.push({
+    match_id: `m_${Date.now()}`,
+    sender_id: senderId,
+    receiver_id: receiverId,
+    source_type: 'card_like',
+    status: 'pending',
+    is_muted: isMuted,
+    display_label: '同課實名卡片互讚',
+    created_at: '剛剛',
+  });
+  saveDB(db);
+
+  return {
+    ok: true,
+    matched: false,
+    message: '已送出按讚！當對方也對你按讚時，將立即解鎖彼此的 LINE / IG。',
+  };
+}
+
 export function sendDoubleBlindInvite(senderId, targetTokenId) {
   const db = loadDB();
   const token = db.threadTokens.find((t) => t.token_id === targetTokenId);
@@ -288,7 +335,6 @@ export function sendDoubleBlindInvite(senderId, targetTokenId) {
     return { ok: false, error: '你已對該同學送出過邀請或已成功解鎖聯絡方式。' };
   }
 
-  // 檢查接收方是否已對發送方開啟「靜音折疊 (Silent Mute)」
   const isMuted = db.muteList.some(
     (m) => m.owner_id === token.user_id && m.target_id === senderId && m.is_muted
   );
@@ -311,7 +357,6 @@ export function sendDoubleBlindInvite(senderId, targetTokenId) {
   };
 }
 
-// 6. 回應雙盲邀請（同意後解鎖雙方實名與 LINE / IG）
 export function respondInvite(matchId, accept) {
   const db = loadDB();
   const match = db.matchesInvites.find((m) => m.match_id === matchId);
@@ -321,7 +366,6 @@ export function respondInvite(matchId, accept) {
   saveDB(db);
 }
 
-// 7. 靜音折疊與私有社交備忘錄（取代單向影子封鎖）
 export function muteUser(ownerId, targetId, memo = '') {
   const db = loadDB();
   const exists = db.muteList.find(

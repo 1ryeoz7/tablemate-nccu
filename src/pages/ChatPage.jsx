@@ -1,4 +1,4 @@
-﻿import React, { useState } from 'react';
+﻿import React, { useState, useEffect, useCallback } from 'react';
 import {
   BellOff,
   Check,
@@ -10,36 +10,87 @@ import {
   ChevronDown,
   ChevronUp,
   UserCheck,
+  Cloud,
+  RefreshCw,
+  Edit3,
 } from 'lucide-react';
-import { respondInvite, muteUser, unmuteUser } from '../lib/demoStore';
+import { respondInvite, muteUser, unmuteUser, saveDB, loadDB } from '../lib/demoStore';
+import {
+  isSupabaseConfigured,
+  getCloudCurrentUser,
+  fetchTrack2CloudData,
+  respondCloudInvite,
+  muteCloudUser,
+  unmuteCloudUser,
+  updateMyContactInfo,
+} from '../lib/supabaseApi';
 
 export default function ChatPage({ db, currentUser }) {
+  const [cloudUser, setCloudUser] = useState(null);
+  const [cloudState, setCloudState] = useState({ invites: [], mutes: [], usersMap: {} });
+  const [loadingCloud, setLoadingCloud] = useState(false);
+
   const [memoInput, setMemoInput] = useState('');
   const [showMuteModal, setShowMuteModal] = useState(null);
   const [copiedText, setCopiedText] = useState('');
   const [showFoldedInvites, setShowFoldedInvites] = useState(false);
 
-  const getUser = (id) => db.users.find((u) => u.user_id === id);
+  const [editingContact, setEditingContact] = useState(false);
+  const [lineInput, setLineInput] = useState('');
+  const [igInput, setIgInput] = useState('');
 
-  // 1. 正常收到的雙盲邀請（未被靜音折疊）
-  const normalInvites = db.matchesInvites.filter(
-    (m) => m.receiver_id === currentUser.user_id && m.status === 'pending' && !m.is_muted
+  const isCloudMode = Boolean(isSupabaseConfigured && cloudUser);
+  const activeUser = isCloudMode ? cloudUser : currentUser;
+
+  const refreshCloud = useCallback(async () => {
+    if (!isSupabaseConfigured) return;
+    setLoadingCloud(true);
+    try {
+      const u = await getCloudCurrentUser();
+      setCloudUser(u);
+      if (u) {
+        setLineInput(u.line_id || '');
+        setIgInput(u.ig_account || '');
+        const data = await fetchTrack2CloudData(u.user_id);
+        setCloudState(data);
+      }
+    } finally {
+      setLoadingCloud(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    refreshCloud();
+  }, [refreshCloud]);
+
+  useEffect(() => {
+    if (!isCloudMode) {
+      setLineInput(currentUser.line_id || '');
+      setIgInput(currentUser.ig_account || '');
+    }
+  }, [isCloudMode, currentUser]);
+
+  const getUser = (id) => {
+    if (isCloudMode) return cloudState.usersMap[id];
+    return db.users.find((u) => u.user_id === id);
+  };
+
+  const allInvites = isCloudMode ? cloudState.invites : db.matchesInvites;
+  const myMuteEntries = isCloudMode
+    ? cloudState.mutes
+    : db.muteList.filter((m) => m.owner_id === activeUser.user_id);
+
+  const normalInvites = allInvites.filter(
+    (m) => m.receiver_id === activeUser.user_id && m.status === 'pending' && !m.is_muted
   );
-
-  // 2. 被「靜音折疊」收進折疊資料夾的邀請（關閉通知與已讀，不打擾）
-  const mutedInvites = db.matchesInvites.filter(
-    (m) => m.receiver_id === currentUser.user_id && m.status === 'pending' && m.is_muted
+  const mutedInvites = allInvites.filter(
+    (m) => m.receiver_id === activeUser.user_id && m.status === 'pending' && m.is_muted
   );
-
-  // 3. 雙方同意後已解鎖實名與 LINE / IG 聯絡資訊的對象
-  const unlockedMatches = db.matchesInvites.filter(
+  const unlockedMatches = allInvites.filter(
     (m) =>
       m.status === 'matched' &&
-      (m.sender_id === currentUser.user_id || m.receiver_id === currentUser.user_id)
+      (m.sender_id === activeUser.user_id || m.receiver_id === activeUser.user_id)
   );
-
-  // 4. 我設定的靜音折疊與私有社交備忘錄
-  const myMuteEntries = db.muteList.filter((m) => m.owner_id === currentUser.user_id);
 
   const handleCopy = (text) => {
     if (!text) return;
@@ -48,16 +99,125 @@ export default function ChatPage({ db, currentUser }) {
     setTimeout(() => setCopiedText(''), 2000);
   };
 
-  const confirmSilentMute = () => {
+  const handleRespond = async (matchId, accept) => {
+    if (isCloudMode) {
+      await respondCloudInvite(matchId, accept);
+      await refreshCloud();
+    } else {
+      respondInvite(matchId, accept);
+    }
+  };
+
+  const confirmSilentMute = async () => {
     if (!showMuteModal) return;
-    muteUser(currentUser.user_id, showMuteModal.user_id, memoInput);
+    if (isCloudMode) {
+      await muteCloudUser(activeUser.user_id, showMuteModal.user_id, memoInput);
+      await refreshCloud();
+    } else {
+      muteUser(activeUser.user_id, showMuteModal.user_id, memoInput);
+    }
     setShowMuteModal(null);
     setMemoInput('');
   };
 
+  const handleUnmute = async (targetId) => {
+    if (isCloudMode) {
+      await unmuteCloudUser(activeUser.user_id, targetId);
+      await refreshCloud();
+    } else {
+      unmuteUser(activeUser.user_id, targetId);
+    }
+  };
+
+  const handleSaveContact = async (e) => {
+    e.preventDefault();
+    if (isCloudMode) {
+      await updateMyContactInfo(activeUser.user_id, { line_id: lineInput, ig_account: igInput });
+      await refreshCloud();
+    } else {
+      const localDb = loadDB();
+      const me = localDb.users.find((u) => u.user_id === activeUser.user_id);
+      if (me) {
+        me.line_id = lineInput.trim();
+        me.ig_account = igInput.trim();
+        saveDB(localDb);
+      }
+    }
+    setEditingContact(false);
+  };
+
   return (
     <div className="space-y-6">
-      {/* 區塊一：收到的雙盲邀請 */}
+      <section className="bg-white border border-stone-200 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="flex items-center gap-2.5 text-xs">
+          <span
+            className={`px-2.5 py-1 rounded-full font-medium flex items-center gap-1 ${
+              isCloudMode
+                ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                : 'bg-stone-100 text-slate-600 border border-stone-200'
+            }`}
+          >
+            <Cloud className="w-3.5 h-3.5" />
+            {isCloudMode ? 'Supabase 雲端資料庫已連線' : '本地 Demo 展示模式'}
+          </span>
+          <span className="text-slate-500">
+            我的解鎖聯絡資訊：LINE <strong className="text-slate-800">{activeUser.line_id || '未填'}</strong> · IG{' '}
+            <strong className="text-slate-800">{activeUser.ig_account || '未填'}</strong>
+          </span>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <button
+            onClick={() => setEditingContact(!editingContact)}
+            className="px-2.5 py-1.5 text-xs border border-stone-300 rounded-lg hover:bg-stone-100 flex items-center gap-1"
+          >
+            <Edit3 className="w-3.5 h-3.5" /> 設定我的 LINE / IG
+          </button>
+          {isCloudMode && (
+            <button
+              onClick={refreshCloud}
+              disabled={loadingCloud}
+              className="p-1.5 text-slate-500 hover:text-slate-800 border border-stone-200 rounded-lg"
+              title="從雲端重新同步"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${loadingCloud ? 'animate-spin' : ''}`} />
+            </button>
+          )}
+        </div>
+      </section>
+
+      {editingContact && (
+        <form
+          onSubmit={handleSaveContact}
+          className="bg-stone-100 border border-stone-200 rounded-2xl p-4 flex flex-col sm:flex-row gap-3 items-end"
+        >
+          <div className="flex-1 w-full">
+            <label className="block text-[11px] text-slate-500 mb-1">我的 LINE ID（僅雙盲同意後公開）</label>
+            <input
+              value={lineInput}
+              onChange={(e) => setLineInput(e.target.value)}
+              placeholder="輸入 LINE ID"
+              className="w-full px-3 py-1.5 text-xs bg-white border border-stone-300 rounded-lg"
+            />
+          </div>
+          <div className="flex-1 w-full">
+            <label className="block text-[11px] text-slate-500 mb-1">我的 Instagram 帳號</label>
+            <input
+              value={igInput}
+              onChange={(e) => setIgInput(e.target.value)}
+              placeholder="例如 @nccu_student"
+              className="w-full px-3 py-1.5 text-xs bg-white border border-stone-300 rounded-lg"
+            />
+          </div>
+          <button
+            type="submit"
+            className="px-4 py-1.5 text-xs bg-slate-800 text-white rounded-lg hover:bg-slate-700 shrink-0"
+          >
+            儲存設定
+          </button>
+        </form>
+      )}
+
       <section className="bg-white border border-stone-200 rounded-2xl p-5 space-y-3">
         <div className="flex items-center justify-between">
           <h2 className="text-sm font-semibold text-slate-900">
@@ -93,13 +253,13 @@ export default function ChatPage({ db, currentUser }) {
               </div>
               <div className="flex gap-2 shrink-0">
                 <button
-                  onClick={() => respondInvite(inv.match_id, false)}
+                  onClick={() => handleRespond(inv.match_id, false)}
                   className="px-3 py-1.5 text-xs border border-stone-300 rounded-lg hover:bg-stone-200 flex items-center gap-1"
                 >
                   <X className="w-3.5 h-3.5" /> 靜默略過
                 </button>
                 <button
-                  onClick={() => respondInvite(inv.match_id, true)}
+                  onClick={() => handleRespond(inv.match_id, true)}
                   className="px-3 py-1.5 text-xs bg-slate-800 text-white rounded-lg hover:bg-slate-700 flex items-center gap-1"
                 >
                   <Check className="w-3.5 h-3.5" /> 同意並解鎖聯絡方式
@@ -109,7 +269,6 @@ export default function ChatPage({ db, currentUser }) {
           ))
         )}
 
-        {/* 展開靜音折疊夾 */}
         {showFoldedInvites && mutedInvites.length > 0 && (
           <div className="pt-2 border-t border-dashed border-stone-200 space-y-2">
             <div className="text-[11px] text-slate-400">
@@ -122,7 +281,7 @@ export default function ChatPage({ db, currentUser }) {
               >
                 <span>已折疊的匿名交友請求（不通知、不顯示已讀）</span>
                 <button
-                  onClick={() => respondInvite(inv.match_id, false)}
+                  onClick={() => handleRespond(inv.match_id, false)}
                   className="px-2.5 py-1 border border-stone-300 rounded-lg hover:bg-white text-slate-600"
                 >
                   移除
@@ -133,18 +292,15 @@ export default function ChatPage({ db, currentUser }) {
         )}
       </section>
 
-      {/* 區塊二：已解鎖實名與外部聯絡資訊卡片（取代原內建私聊） */}
       <section className="bg-white border border-stone-200 rounded-2xl p-5 space-y-4">
-        <div className="flex items-center justify-between">
-          <div>
-            <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-1.5">
-              <UserCheck className="w-4 h-4 text-slate-700" />
-              已解鎖實名與聯絡方式 ({unlockedMatches.length})
-            </h3>
-            <p className="text-xs text-slate-500 mt-0.5">
-              順應日常聯絡習慣，雙盲同意後直接解鎖 LINE ID 與 IG 帳號，無需受限於站內聊天室。
-            </p>
-          </div>
+        <div>
+          <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-1.5">
+            <UserCheck className="w-4 h-4 text-slate-700" />
+            已解鎖實名與聯絡方式 ({unlockedMatches.length})
+          </h3>
+          <p className="text-xs text-slate-500 mt-0.5">
+            順應日常聯絡習慣，雙盲同意後直接解鎖 LINE ID 與 IG 帳號，無需受限於站內聊天室。
+          </p>
         </div>
 
         {unlockedMatches.length === 0 ? (
@@ -152,14 +308,14 @@ export default function ChatPage({ db, currentUser }) {
             <p className="text-xs text-slate-400">
               尚未解鎖任何同課夥伴的聯絡卡片。
               <br />
-              快去匿名討論串找尋神隊友並發出雙盲邀請吧！
+              快去匿名討論串或同課成員卡片按讚認識吧！
             </p>
           </div>
         ) : (
           <div className="grid md:grid-cols-2 gap-4">
             {unlockedMatches.map((m) => {
               const peer = getUser(
-                m.sender_id === currentUser.user_id ? m.receiver_id : m.sender_id
+                m.sender_id === activeUser.user_id ? m.receiver_id : m.sender_id
               );
               if (!peer) return null;
               const isMutedPeer = myMuteEntries.some(
@@ -198,13 +354,12 @@ export default function ChatPage({ db, currentUser }) {
                     </button>
                   </div>
 
-                  {/* LINE & IG 一鍵複製解鎖區 */}
                   <div className="bg-white border border-stone-200 rounded-xl p-3 space-y-2">
                     <div className="flex items-center justify-between text-xs">
                       <span className="text-slate-500 font-medium">LINE ID</span>
                       <div className="flex items-center gap-2">
                         <span className="font-mono font-semibold text-slate-900">
-                          {peer.line_id || '未設定'}
+                          {peer.line_id || '對方尚未填寫'}
                         </span>
                         {peer.line_id && (
                           <button
@@ -229,7 +384,7 @@ export default function ChatPage({ db, currentUser }) {
                       <span className="text-slate-500 font-medium">Instagram</span>
                       <div className="flex items-center gap-2">
                         <span className="font-mono font-semibold text-slate-900">
-                          {peer.ig_account || '未設定'}
+                          {peer.ig_account || '對方尚未填寫'}
                         </span>
                         {peer.ig_account && (
                           <button
@@ -257,7 +412,6 @@ export default function ChatPage({ db, currentUser }) {
         )}
       </section>
 
-      {/* 區塊三：靜音折疊與私有社交備忘錄 */}
       {myMuteEntries.length > 0 && (
         <section className="bg-stone-100 border border-stone-200 rounded-2xl p-4 space-y-2">
           <div className="text-xs font-semibold text-slate-700 flex items-center gap-1.5">
@@ -272,14 +426,14 @@ export default function ChatPage({ db, currentUser }) {
                 className="p-3 bg-white border border-stone-200 rounded-xl flex items-center justify-between text-xs"
               >
                 <div>
-                  <span className="font-medium text-slate-900">{target?.nickname}</span>
+                  <span className="font-medium text-slate-900">{target?.nickname || '同學'}</span>
                   <span className="text-slate-500 ml-2">備忘：{entry.private_memo}</span>
                   <div className="text-[11px] text-amber-700 mt-0.5">
                     靜音折疊生效中：已關閉該對象的邀請通知與已讀回執，避免實體課堂見面尷尬。
                   </div>
                 </div>
                 <button
-                  onClick={() => unmuteUser(currentUser.user_id, entry.target_id)}
+                  onClick={() => handleUnmute(entry.target_id)}
                   className="px-2.5 py-1 border border-stone-300 rounded-lg hover:bg-stone-100 flex items-center gap-1 shrink-0"
                 >
                   <Unlock className="w-3 h-3" /> 解除靜音
@@ -290,7 +444,6 @@ export default function ChatPage({ db, currentUser }) {
         </section>
       )}
 
-      {/* 靜音折疊確認視窗 */}
       {showMuteModal && (
         <div className="fixed inset-0 bg-slate-900/40 flex items-center justify-center p-4 z-50">
           <div className="bg-white rounded-2xl max-w-sm w-full p-5 space-y-4 shadow-lg">
