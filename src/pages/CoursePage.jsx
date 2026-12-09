@@ -1,18 +1,22 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { Search, Plus, AlertTriangle, Check, BookOpen } from 'lucide-react';
-import {
-  TIME_SLOT_OPTIONS,
-  enrollCourse,
-  createAndEnrollCourse,
-} from '../lib/demoStore';
+import { TIME_SLOT_OPTIONS } from '../lib/demoStore';
+import { track1Repo } from '../lib/track1Repo';
+import { useAuth } from '../context/AuthContext';
 
-export default function CoursePage({ db, currentUser, onOpenThread }) {
+export default function CoursePage({ currentUser, onOpenThread }) {
+  const { db } = useAuth();
+  const [courses, setCourses] = useState([]);
+  const [myCourseIds, setMyCourseIds] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+
   const [query, setQuery] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
   const [showCreate, setShowCreate] = useState(false);
   const [feedback, setFeedback] = useState(null);
 
-  // 隨需建課表單狀態
   const [form, setForm] = useState({
     course_code: '',
     course_name: '',
@@ -20,19 +24,32 @@ export default function CoursePage({ db, currentUser, onOpenThread }) {
     time_slots: [],
   });
 
-  // 前端 Debounce 防抖（300ms）防禦查詢風暴
+  const fetchCourses = useCallback(async () => {
+    try {
+      setLoadError('');
+      const res = await track1Repo.getCoursesAndMine(currentUser.user_id);
+      setCourses(res.courses);
+      setMyCourseIds(res.myCourseIds);
+    } catch (err) {
+      setLoadError(err.message || '載入課程資料失敗，請稍後再試。');
+    } finally {
+      setLoading(false);
+    }
+  }, [currentUser.user_id]);
+
+  useEffect(() => {
+    fetchCourses();
+  }, [fetchCourses, db]);
+
+  // 前端 Debounce 防抖（300ms）
   useEffect(() => {
     const timer = setTimeout(() => setDebouncedQuery(query.trim()), 300);
     return () => clearTimeout(timer);
   }, [query]);
 
-  const myCourseIds = db.userCourses
-    .filter((uc) => uc.user_id === currentUser.user_id)
-    .map((uc) => uc.course_id);
+  const myCourses = courses.filter((c) => myCourseIds.includes(c.course_id));
 
-  const myCourses = db.courses.filter((c) => myCourseIds.includes(c.course_id));
-
-  const searchResults = db.courses.filter((c) => {
+  const searchResults = courses.filter((c) => {
     if (!debouncedQuery) return true;
     const q = debouncedQuery.toLowerCase();
     return (
@@ -42,13 +59,22 @@ export default function CoursePage({ db, currentUser, onOpenThread }) {
     );
   });
 
-  const handleEnroll = (courseId) => {
-    const res = enrollCourse(currentUser.user_id, courseId);
+  // 重複字推薦提示：輸入課碼或課名時提醒既有課程
+  const duplicateHint =
+    form.course_code.trim().length >= 4
+      ? courses.find((c) => c.course_code.includes(form.course_code.trim()))
+      : null;
+
+  const handleEnroll = async (courseId) => {
+    setSubmitting(true);
+    const res = await track1Repo.enrollCourse(currentUser.user_id, courseId);
+    setSubmitting(false);
     setFeedback(
       res.ok
         ? { type: 'success', text: '已成功加入課表並解鎖該課程匿名討論串！' }
         : { type: 'error', text: res.error }
     );
+    if (res.ok) fetchCourses();
   };
 
   const toggleSlot = (slotId) => {
@@ -60,23 +86,46 @@ export default function CoursePage({ db, currentUser, onOpenThread }) {
     }));
   };
 
-  const handleCreate = (e) => {
+  const handleCreate = async (e) => {
     e.preventDefault();
-    const res = createAndEnrollCourse(currentUser.user_id, form);
+    setSubmitting(true);
+    const res = await track1Repo.createAndEnrollCourse(currentUser.user_id, form);
+    setSubmitting(false);
     if (res.ok) {
-      setFeedback({ type: 'success', text: `已隨需建立「${res.course.course_name}」並加入課表！` });
+      setFeedback({
+        type: 'success',
+        text: `已隨需建立「${res.course?.course_name || form.course_name}」並加入課表！`,
+      });
       setForm({ course_code: '', course_name: '', professor: '', time_slots: [] });
       setShowCreate(false);
+      fetchCourses();
     } else {
       setFeedback({ type: 'error', text: res.error });
     }
   };
 
-  const formatSlots = (slots) =>
+  const formatSlots = (slots = []) =>
     slots.map((id) => TIME_SLOT_OPTIONS.find((t) => t.id === id)?.label || id).join('、');
+
+  if (loading) {
+    return (
+      <div className="bg-white border border-stone-200 rounded-2xl p-8 text-center text-sm text-slate-400">
+        載入 115-1 課表資料中...
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6">
+      {loadError && (
+        <div className="p-3.5 rounded-xl text-sm bg-rose-50 border border-rose-200 text-rose-800 flex items-center justify-between">
+          <span>{loadError}</span>
+          <button onClick={fetchCourses} className="text-xs underline">
+            重試
+          </button>
+        </div>
+      )}
+
       {feedback && (
         <div
           className={`p-3.5 rounded-xl text-sm flex items-start gap-2.5 border ${
@@ -127,7 +176,7 @@ export default function CoursePage({ db, currentUser, onOpenThread }) {
         )}
       </section>
 
-      {/* 防抖搜尋與重複字推薦 */}
+      {/* 防抖搜尋與隨需加課 */}
       <section className="bg-white border border-stone-200 rounded-2xl p-5">
         <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
           <div>
@@ -178,6 +227,13 @@ export default function CoursePage({ db, currentUser, onOpenThread }) {
                 className="px-3 py-2 text-xs bg-white border border-stone-300 rounded-lg"
               />
             </div>
+
+            {duplicateHint && (
+              <div className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg p-2.5">
+                系統已有相似課程：「{duplicateHint.course_name}（{duplicateHint.course_code}）」，建議直接從下方清單加入以匯流同課同學。
+              </div>
+            )}
+
             <div>
               <div className="text-xs text-slate-500 mb-1.5">勾選固定上課時段（禁止自由文字）：</div>
               <div className="flex flex-wrap gap-1.5">
@@ -202,44 +258,52 @@ export default function CoursePage({ db, currentUser, onOpenThread }) {
             </div>
             <button
               type="submit"
-              className="px-4 py-2 text-xs bg-slate-800 text-white rounded-lg hover:bg-slate-700"
+              disabled={submitting}
+              className="px-4 py-2 text-xs bg-slate-800 text-white rounded-lg hover:bg-slate-700 disabled:opacity-50"
             >
-              建立課程並檢查衝堂
+              {submitting ? '檢查衝堂中...' : '建立課程並檢查衝堂'}
             </button>
           </form>
         )}
 
-        <div className="space-y-2.5">
-          {searchResults.map((c) => {
-            const enrolled = myCourseIds.includes(c.course_id);
-            return (
-              <div
-                key={c.course_id}
-                className="p-3.5 border border-stone-200 rounded-xl flex items-center justify-between hover:border-stone-300 transition"
-              >
-                <div>
-                  <div className="flex items-center gap-2">
-                    <span className="font-medium text-sm text-slate-900">{c.course_name}</span>
-                    <span className="text-[11px] font-mono text-slate-400">{c.course_code}</span>
+        {searchResults.length === 0 ? (
+          <div className="p-6 text-center text-xs text-slate-400 border border-dashed border-stone-200 rounded-xl">
+            查無符合「{debouncedQuery}」的課程，請點選右上角「隨需建立」新增此課。
+          </div>
+        ) : (
+          <div className="space-y-2.5">
+            {searchResults.map((c) => {
+              const enrolled = myCourseIds.includes(c.course_id);
+              return (
+                <div
+                  key={c.course_id}
+                  className="p-3.5 border border-stone-200 rounded-xl flex items-center justify-between hover:border-stone-300 transition"
+                >
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <span className="font-medium text-sm text-slate-900">{c.course_name}</span>
+                      <span className="text-[11px] font-mono text-slate-400">{c.course_code}</span>
+                    </div>
+                    <div className="text-xs text-slate-500 mt-0.5">
+                      {c.professor} · 時段：{formatSlots(c.time_slots)}
+                    </div>
                   </div>
-                  <div className="text-xs text-slate-500 mt-0.5">
-                    {c.professor} · 時段：{formatSlots(c.time_slots)}
-                  </div>
+                  {enrolled ? (
+                    <span className="text-xs text-slate-400 px-3 py-1 bg-stone-100 rounded-lg">已加入</span>
+                  ) : (
+                    <button
+                      disabled={submitting}
+                      onClick={() => handleEnroll(c.course_id)}
+                      className="px-3 py-1.5 text-xs border border-slate-800 text-slate-800 rounded-lg hover:bg-slate-800 hover:text-white disabled:opacity-50 transition"
+                    >
+                      加入課表
+                    </button>
+                  )}
                 </div>
-                {enrolled ? (
-                  <span className="text-xs text-slate-400 px-3 py-1 bg-stone-100 rounded-lg">已加入</span>
-                ) : (
-                  <button
-                    onClick={() => handleEnroll(c.course_id)}
-                    className="px-3 py-1.5 text-xs border border-slate-800 text-slate-800 rounded-lg hover:bg-slate-800 hover:text-white transition"
-                  >
-                    加入課表
-                  </button>
-                )}
-              </div>
-            );
-          })}
-        </div>
+              );
+            })}
+          </div>
+        )}
       </section>
     </div>
   );
