@@ -1,6 +1,7 @@
 import { supabase, isSupabaseEnabled } from './supabaseClient';
 import {
   loadDB,
+  saveDB,
   enrollCourse as mockEnrollCourse,
   createAndEnrollCourse as mockCreateAndEnroll,
   createAnonymousPost as mockCreatePost,
@@ -138,7 +139,16 @@ export const track1Repo = {
 
   // 7. 發送雙盲邀請（對接 schema.sql: send_double_blind_invite）
   async sendDoubleBlindInvite(userId, targetTokenId) {
-    if (!isSupabaseEnabled) return mockSendDoubleBlindInvite(userId, targetTokenId);
+    if (!isSupabaseEnabled) {
+      const res = mockSendDoubleBlindInvite(userId, targetTokenId);
+      if (res.ok) {
+        return {
+          ok: true,
+          message: '雙盲邀請已送出！若對方於 72 小時內同意，雙方將解鎖實名與 LINE / IG 聯絡方式。',
+        };
+      }
+      return res;
+    }
 
     const { data, error } = await supabase.rpc('send_double_blind_invite', {
       p_target_token_id: targetTokenId,
@@ -147,7 +157,7 @@ export const track1Repo = {
     if (!data?.ok) return data;
     return {
       ok: true,
-      message: '雙盲邀請已送出！若對方於 72 小時內同意，雙方將解鎖實名卡片。',
+      message: '雙盲邀請已送出！若對方於 72 小時內同意，雙方將解鎖實名與 LINE / IG 聯絡方式。',
     };
   },
 
@@ -173,12 +183,12 @@ export const track1Repo = {
     return data || [];
   },
 
-  // 9. 取得導覽列待確認邀請紅點數（僅計 pending，排除 suppressed）
+  // 9. 取得導覽列待確認邀請紅點數（僅計 pending 且排除已靜音折疊的邀請）
   async getPendingInvitesCount(userId) {
     if (!isSupabaseEnabled) {
       const db = loadDB();
       return db.matchesInvites.filter(
-        (m) => m.receiver_id === userId && m.status === 'pending'
+        (m) => m.receiver_id === userId && m.status === 'pending' && !m.is_muted
       ).length;
     }
 
@@ -186,8 +196,158 @@ export const track1Repo = {
       .from('matches_invites')
       .select('match_id', { count: 'exact', head: true })
       .eq('receiver_id', userId)
-      .eq('status', 'pending');
+      .eq('status', 'pending')
+      .eq('is_muted', false);
 
     return error ? 0 : count || 0;
+  },
+
+  // 10. 取得同堂課同學的實名卡片（含互讚狀態與私有靜音備忘）
+  async getSameCourseClassmates(userId, courseId) {
+    if (!courseId) return [];
+
+    if (!isSupabaseEnabled) {
+      const db = loadDB();
+      const muteEntries = db.muteList || db.blockList || [];
+      const classmateIds = db.userCourses
+        .filter((uc) => uc.course_id === courseId && uc.user_id !== userId)
+        .map((uc) => uc.user_id);
+
+      return db.users
+        .filter((u) => classmateIds.includes(u.user_id))
+        .map((u) => {
+          const muteRecord = muteEntries.find(
+            (m) =>
+              (m.muter_id === userId && m.muted_id === u.user_id) ||
+              (m.blocker_id === userId && m.blocked_id === u.user_id)
+          );
+          const matchRecord = db.matchesInvites.find(
+            (m) =>
+              (m.sender_id === userId && m.receiver_id === u.user_id) ||
+              (m.sender_id === u.user_id && m.receiver_id === userId)
+          );
+
+          let relationStatus = 'none';
+          if (matchRecord?.status === 'matched') {
+            relationStatus = 'matched';
+          } else if (matchRecord?.sender_id === userId && matchRecord?.status === 'pending') {
+            relationStatus = 'liked_by_me';
+          }
+
+          return {
+            user_id: u.user_id,
+            nickname: u.nickname,
+            department: u.department,
+            bio: u.bio || '',
+            interests: u.interests || [],
+            isMuted: Boolean(muteRecord),
+            privateMemo: muteRecord?.private_memo || '',
+            relationStatus,
+          };
+        });
+    }
+
+    const [
+      { data: enrollments, error: eErr },
+      { data: myMutes },
+      { data: myMatches },
+    ] = await Promise.all([
+      supabase
+        .from('user_courses')
+        .select('user_id, users(user_id, nickname, department, bio, interests)')
+        .eq('course_id', courseId)
+        .neq('user_id', userId),
+      supabase.from('mute_list').select('muted_id, private_memo').eq('muter_id', userId),
+      supabase
+        .from('matches_invites')
+        .select('sender_id, receiver_id, status')
+        .or(`sender_id.eq.${userId},receiver_id.eq.${userId}`),
+    ]);
+
+    if (eErr) throw new Error(eErr.message);
+
+    return (enrollments || [])
+      .map((row) => row.users)
+      .filter(Boolean)
+      .map((u) => {
+        const muteRecord = (myMutes || []).find((m) => m.muted_id === u.user_id);
+        const matchRecord = (myMatches || []).find(
+          (m) =>
+            (m.sender_id === userId && m.receiver_id === u.user_id) ||
+            (m.sender_id === u.user_id && m.receiver_id === userId)
+        );
+
+        let relationStatus = 'none';
+        if (matchRecord?.status === 'matched') {
+          relationStatus = 'matched';
+        } else if (matchRecord?.sender_id === userId && matchRecord?.status === 'pending') {
+          relationStatus = 'liked_by_me';
+        }
+
+        return {
+          ...u,
+          interests: u.interests || [],
+          isMuted: Boolean(muteRecord),
+          privateMemo: muteRecord?.private_memo || '',
+          relationStatus,
+        };
+      });
+  },
+
+  // 11. 送出同課實名卡片按讚（card_like），若對方已按讚則直接解鎖 matched
+  async sendCardLike(userId, targetUserId) {
+    if (!isSupabaseEnabled) {
+      const db = loadDB();
+      const muteEntries = db.muteList || db.blockList || [];
+      const reverseInvite = db.matchesInvites.find(
+        (m) => m.sender_id === targetUserId && m.receiver_id === userId && m.status === 'pending'
+      );
+
+      if (reverseInvite) {
+        reverseInvite.status = 'matched';
+        reverseInvite.is_muted = false;
+        saveDB(db);
+        return {
+          ok: true,
+          matched: true,
+          message: '互讚成功！雙方已解鎖實名與 LINE / IG 聯絡方式，請前往「配對與聯絡解鎖」查看。',
+        };
+      }
+
+      const alreadySent = db.matchesInvites.some(
+        (m) => m.sender_id === userId && m.receiver_id === targetUserId
+      );
+      if (alreadySent) {
+        return { ok: false, error: '你已對這位同學送出過邀請或按讚。' };
+      }
+
+      const isMutedByTarget = muteEntries.some(
+        (m) =>
+          (m.muter_id === targetUserId && m.muted_id === userId) ||
+          (m.blocker_id === targetUserId && m.blocked_id === userId)
+      );
+
+      db.matchesInvites.push({
+        match_id: `m_${Date.now()}`,
+        sender_id: userId,
+        receiver_id: targetUserId,
+        source_type: 'card_like',
+        status: 'pending',
+        is_muted: isMutedByTarget,
+        created_at: '剛剛',
+      });
+      saveDB(db);
+      return {
+        ok: true,
+        matched: false,
+        message: '已送出同課卡片好感！若對方也回讚，系統將自動解鎖彼此的 LINE / IG。',
+      };
+    }
+
+    const { data, error } = await supabase.rpc('send_card_like_safe', {
+      p_target_user_id: targetUserId,
+    });
+    if (error) return { ok: false, error: error.message };
+    return data;
   },
 };
