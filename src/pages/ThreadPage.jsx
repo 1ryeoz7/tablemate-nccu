@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+﻿import React, { useState } from 'react';
 import {
   ThumbsUp,
   ThumbsDown,
@@ -223,7 +223,7 @@ export default function ThreadPage({ db, currentUser, selectedCourseId, onSelect
         })}
       </div>
 
-      {/* 已送出之雙盲邀請（包含黑洞假倒數狀態） */}
+      {/* 已送出之雙盲邀請狀態 */}
       {sentInvites.length > 0 && (
         <div className="bg-stone-100/80 border border-stone-200 rounded-2xl p-4 space-y-2">
           <div className="text-xs font-semibold text-slate-700 flex items-center gap-1.5">
@@ -234,8 +234,8 @@ export default function ThreadPage({ db, currentUser, selectedCourseId, onSelect
               <span>對象：{inv.display_label}</span>
               <span>
                 {inv.status === 'matched'
-                  ? '已互相同意！請前往「實名私聊」'
-                  : '等待對方回應中（剩餘 71:59）'}
+                  ? '已互相同意！請前往「雙盲配對與聯絡解鎖」查看 LINE / IG'
+                  : '等待對方同意公開中（24 小時內有效）'}
               </span>
             </div>
           ))}

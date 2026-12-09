@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+﻿import React, { useState, useEffect } from 'react';
 import {
   Shield,
   BookOpen,
@@ -19,7 +19,6 @@ export default function App() {
   const [tab, setTab] = useState('courses');
   const [selectedCourseId, setSelectedCourseId] = useState('c_sad');
 
-  // 監聽同分頁與跨分頁資料同步（支援開兩個視窗即時 Demo 影子封鎖）
   useEffect(() => {
     const sync = () => setDb(loadDB());
     window.addEventListener('tablemate-sync', sync);
@@ -36,8 +35,9 @@ export default function App() {
     return <LoginPage users={db.users} onLogin={setCurrentUserId} />;
   }
 
+  // 未讀邀請徽章自動排除已開啟「靜音折疊」的請求
   const pendingInvitesCount = db.matchesInvites.filter(
-    (m) => m.receiver_id === currentUser.user_id && m.status === 'pending'
+    (m) => m.receiver_id === currentUser.user_id && m.status === 'pending' && !m.is_muted
   ).length;
 
   return (
@@ -116,7 +116,7 @@ export default function App() {
                 : 'border-transparent text-slate-500 hover:text-slate-800'
             }`}
           >
-            <Users className="w-3.5 h-3.5" /> 實名私聊與影子封鎖
+            <Users className="w-3.5 h-3.5" /> 雙盲配對與聯絡解鎖
             {pendingInvitesCount > 0 && (
               <span className="px-1.5 py-0.5 text-[10px] bg-slate-800 text-white rounded-full">
                 {pendingInvitesCount}
