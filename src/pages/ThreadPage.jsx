@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+﻿import React, { useState, useEffect, useCallback } from 'react';
 import {
   ThumbsUp,
   ThumbsDown,
@@ -29,7 +29,7 @@ function formatPostTime(val) {
 export default function ThreadPage({ currentUser, selectedCourseId, onSelectCourse }) {
   const { db } = useAuth();
   const [myCourses, setMyCourses] = useState([]);
-  const [courseSummaryMap, setCourseSummaryMap] = useState({}); // course_id -> { count, latestTitle }
+  const [courseSummaryMap, setCourseSummaryMap] = useState({});
   const [posts, setPosts] = useState([]);
   const [sentInvites, setSentInvites] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -44,7 +44,6 @@ export default function ThreadPage({ currentUser, selectedCourseId, onSelectCour
     ? myCourses.find((c) => c.course_id === selectedCourseId) || null
     : null;
 
-  // 載入我的課程、各課貼文彙整與雙盲邀請紀錄
   const fetchMeta = useCallback(async () => {
     try {
       const [{ courses, myCourseIds }, invites] = await Promise.all([
@@ -79,7 +78,6 @@ export default function ThreadPage({ currentUser, selectedCourseId, onSelectCour
     }
   }, [currentUser.user_id]);
 
-  // 載入單一課程的話題串
   const fetchPosts = useCallback(async () => {
     if (!selectedCourseId) {
       setPosts([]);
@@ -115,7 +113,12 @@ export default function ThreadPage({ currentUser, selectedCourseId, onSelectCour
     if (res.ok) {
       setTitle('');
       setContent('');
-      setToast({ type: 'ok', text: '已使用全新單串動態匿名代號發布（系統自動過濾敏感詞）。' });
+      setToast({
+        type: 'ok',
+        text: res.filtered
+          ? '已發布匿名貼文！系統偵測到敏感字詞並已自動過濾為 ***。'
+          : '已使用全新單串動態匿名代號發布。',
+      });
       fetchPosts();
       fetchMeta();
     } else {
@@ -143,8 +146,6 @@ export default function ThreadPage({ currentUser, selectedCourseId, onSelectCour
     if (res.ok) fetchMeta();
   };
 
-  const remainingQuota = Math.max(0, 3 - sentInvites.length);
-
   if (loading) {
     return (
       <div className="bg-white border border-stone-200 rounded-2xl p-8 text-center text-sm text-slate-400">
@@ -161,23 +162,18 @@ export default function ThreadPage({ currentUser, selectedCourseId, onSelectCour
     );
   }
 
-  // 第一層：依不同課堂做彙整的總覽頁
+  // 第一層：依課堂彙整總覽
   if (!activeCourse) {
     return (
-      <div className="space-y-5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h2 className="text-base font-semibold text-slate-900">匿名課程討論區</h2>
-            <p className="text-xs text-slate-500 mt-0.5">
-              先選擇要進入的課堂，每篇討論串皆獨立配發動態 UUID
-            </p>
-          </div>
-          <span className="text-xs text-slate-500 bg-white border border-stone-200 px-3 py-1 rounded-full">
-            本週雙盲配額：{remainingQuota} / 3 次
-          </span>
+      <div className="space-y-4">
+        <div>
+          <h2 className="text-base font-semibold text-slate-900">匿名課程討論區</h2>
+          <p className="text-xs text-slate-500 mt-0.5">
+            依課堂彙整，每篇話題獨立配發動態 UUID 並自動過濾敏感詞
+          </p>
         </div>
 
-        <div className="grid sm:grid-cols-2 gap-3.5">
+        <div className="grid sm:grid-cols-2 gap-3">
           {myCourses.map((c) => {
             const summary = courseSummaryMap[c.course_id] || {
               count: 0,
@@ -191,12 +187,12 @@ export default function ThreadPage({ currentUser, selectedCourseId, onSelectCour
                   setToast(null);
                   onSelectCourse(c.course_id);
                 }}
-                className="bg-white border border-stone-200 rounded-2xl p-5 text-left hover:border-slate-400 hover:shadow-sm transition flex flex-col justify-between gap-3"
+                className="bg-white border border-stone-200 rounded-2xl p-4 text-left hover:border-slate-400 hover:shadow-sm transition flex flex-col justify-between gap-3"
               >
                 <div className="flex items-start justify-between gap-2">
                   <div>
                     <div className="text-[11px] font-mono text-slate-400">{c.course_code}</div>
-                    <h3 className="text-base font-semibold text-slate-900 mt-0.5">
+                    <h3 className="text-sm sm:text-base font-semibold text-slate-900 mt-0.5">
                       {c.course_name}
                     </h3>
                     <div className="text-xs text-slate-500 mt-0.5">{c.professor}</div>
@@ -206,7 +202,7 @@ export default function ThreadPage({ currentUser, selectedCourseId, onSelectCour
                   </span>
                 </div>
 
-                <div className="pt-3 border-t border-stone-100 flex items-center justify-between gap-2 text-xs text-slate-500">
+                <div className="pt-2.5 border-t border-stone-100 flex items-center justify-between gap-2 text-xs text-slate-500">
                   <span className="truncate">最新：{summary.latestTitle}</span>
                   <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
                 </div>
@@ -220,28 +216,22 @@ export default function ThreadPage({ currentUser, selectedCourseId, onSelectCour
 
   // 第二層：進入特定課堂後的話題串與匿名發問
   return (
-    <div className="space-y-5">
-      {/* 頂部返回課堂列表與課名 */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2.5">
-          <button
-            type="button"
-            onClick={() => {
-              setToast(null);
-              onSelectCourse(null);
-            }}
-            className="px-3 py-1.5 text-xs bg-white border border-stone-300 rounded-lg text-slate-700 hover:bg-stone-100 flex items-center gap-1"
-          >
-            <ArrowLeft className="w-3.5 h-3.5" /> 返回課堂列表
-          </button>
-          <div>
-            <h2 className="text-sm font-semibold text-slate-900">{activeCourse.course_name}</h2>
-            <p className="text-[11px] text-slate-400">{activeCourse.professor}</p>
-          </div>
+    <div className="space-y-4">
+      <div className="flex items-center gap-2.5">
+        <button
+          type="button"
+          onClick={() => {
+            setToast(null);
+            onSelectCourse(null);
+          }}
+          className="px-3 py-1.5 text-xs bg-white border border-stone-300 rounded-lg text-slate-700 hover:bg-stone-100 flex items-center gap-1 shrink-0"
+        >
+          <ArrowLeft className="w-3.5 h-3.5" /> 返回課堂
+        </button>
+        <div className="min-w-0">
+          <h2 className="text-sm font-semibold text-slate-900 truncate">{activeCourse.course_name}</h2>
+          <p className="text-[11px] text-slate-400">{activeCourse.professor}</p>
         </div>
-        <span className="text-xs text-slate-500">
-          本週雙盲邀請配額：{remainingQuota} / 3 次
-        </span>
       </div>
 
       {toast && (
@@ -249,7 +239,7 @@ export default function ThreadPage({ currentUser, selectedCourseId, onSelectCour
           className={`p-3 rounded-xl text-xs border ${
             toast.type === 'err'
               ? 'bg-rose-50 border-rose-200 text-rose-800'
-              : 'bg-slate-100 border-slate-200 text-slate-700'
+              : 'bg-emerald-50 border-emerald-200 text-emerald-800'
           }`}
         >
           {toast.text}
@@ -259,26 +249,24 @@ export default function ThreadPage({ currentUser, selectedCourseId, onSelectCour
       {/* 匿名發問框 */}
       <form
         onSubmit={handlePost}
-        className="bg-white border border-stone-200 rounded-2xl p-5 space-y-3"
+        className="bg-white border border-stone-200 rounded-2xl p-4 space-y-2.5"
       >
         <div className="flex items-center justify-between flex-wrap gap-1">
-          <h3 className="text-sm font-semibold text-slate-900">
-            在「{activeCourse.course_name}」匿名發問
-          </h3>
-          <span className="text-[11px] text-slate-400">每次開串配發獨立 UUID · 防跨貼文肉搜</span>
+          <h3 className="text-sm font-semibold text-slate-900">匿名發問</h3>
+          <span className="text-[11px] text-slate-400">獨立 UUID · 自動過濾敏感字詞</span>
         </div>
         <input
           value={title}
           onChange={(e) => setTitle(e.target.value)}
           placeholder="問題標題（例如：期中考試範圍包含第四章嗎？）"
-          className="w-full px-3 py-2 text-sm border border-stone-300 rounded-lg focus:outline-none focus:border-slate-700"
+          className="w-full px-3 py-2 text-xs sm:text-sm border border-stone-300 rounded-lg focus:outline-none focus:border-slate-700"
         />
         <textarea
           rows={2}
           value={content}
           onChange={(e) => setContent(e.target.value)}
-          placeholder="輸入問題或解答內容...（可輸入「白痴」測試敏感字自動遮蔽）"
-          className="w-full px-3 py-2 text-sm border border-stone-300 rounded-lg focus:outline-none focus:border-slate-700"
+          placeholder="輸入問題或解答...（輸入「白痴」或「垃圾」可測試自動過濾）"
+          className="w-full px-3 py-2 text-xs sm:text-sm border border-stone-300 rounded-lg focus:outline-none focus:border-slate-700"
         />
         <div className="flex justify-end">
           <button
@@ -302,16 +290,16 @@ export default function ThreadPage({ currentUser, selectedCourseId, onSelectCour
             const isFoldedView = post.is_folded && !revealedPosts[post.post_id];
             const netDownvotes = post.downvotes - post.upvotes;
             return (
-              <div key={post.post_id} className="bg-white border border-stone-200 rounded-2xl p-5">
+              <div key={post.post_id} className="bg-white border border-stone-200 rounded-2xl p-4">
                 <div className="flex items-center justify-between gap-2 mb-2">
-                  <div className="flex items-center gap-2 flex-wrap">
+                  <div className="flex items-center gap-1.5 flex-wrap">
                     <span className="px-2 py-0.5 text-xs font-mono bg-stone-100 text-slate-700 rounded">
                       {post.display_uuid}
                     </span>
                     {post.isMine && (
-                      <span className="text-[11px] text-slate-400">（你在此串的代號）</span>
+                      <span className="text-[11px] text-slate-400">（你）</span>
                     )}
-                    <span className="text-xs text-slate-400">
+                    <span className="text-[11px] text-slate-400">
                       {formatPostTime(post.created_at)}
                     </span>
                   </div>
@@ -319,21 +307,21 @@ export default function ThreadPage({ currentUser, selectedCourseId, onSelectCour
                   {!post.isMine && (
                     <button
                       type="button"
-                      disabled={submitting || remainingQuota === 0}
+                      disabled={submitting}
                       onClick={() => handleInvite(post.token_id)}
                       className="px-2.5 py-1 text-xs border border-stone-300 rounded-lg text-slate-700 hover:bg-stone-100 disabled:opacity-40 flex items-center gap-1 shrink-0"
                     >
-                      <UserPlus className="w-3.5 h-3.5" /> 雙盲交個朋友
+                      <UserPlus className="w-3.5 h-3.5" /> 雙盲認識
                     </button>
                   )}
                 </div>
 
                 {isFoldedView ? (
-                  <div className="p-3.5 bg-amber-50/70 border border-amber-200 rounded-xl flex items-center justify-between gap-3">
+                  <div className="p-3 bg-amber-50/70 border border-amber-200 rounded-xl flex items-center justify-between gap-3">
                     <div className="flex items-center gap-2 text-xs text-amber-900">
                       <AlertTriangle className="w-4 h-4 shrink-0" />
                       <span>
-                        此留言因觸發社群防護閾值（檢舉 {post.report_count}/3 或淨噓 {netDownvotes}/5）已自動折疊，原始資料保留待人工覆核。
+                        已觸發社群折疊閾值（檢舉 {post.report_count}/3 或淨噓 {netDownvotes}/5），原始資料保留。
                       </span>
                     </div>
                     <button
@@ -364,8 +352,7 @@ export default function ThreadPage({ currentUser, selectedCourseId, onSelectCour
                   </>
                 )}
 
-                {/* 推噓與檢舉列 */}
-                <div className="mt-4 pt-3 border-t border-stone-100 flex items-center gap-4 text-xs text-slate-500">
+                <div className="mt-3.5 pt-2.5 border-t border-stone-100 flex items-center gap-4 text-xs text-slate-500">
                   <button
                     type="button"
                     onClick={() => handleReact(post.post_id, 'upvote')}
@@ -394,19 +381,18 @@ export default function ThreadPage({ currentUser, selectedCourseId, onSelectCour
         </div>
       )}
 
-      {/* 已送出之雙盲邀請（包含靜音折疊假倒數狀態） */}
       {sentInvites.length > 0 && (
-        <div className="bg-stone-100/80 border border-stone-200 rounded-2xl p-4 space-y-2">
+        <div className="bg-stone-100/80 border border-stone-200 rounded-2xl p-3.5 space-y-1.5">
           <div className="text-xs font-semibold text-slate-700 flex items-center gap-1.5">
-            <Clock className="w-3.5 h-3.5" /> 我送出的雙盲邀請狀態
+            <Clock className="w-3.5 h-3.5" /> 我送出的雙盲邀請
           </div>
           {sentInvites.map((inv) => (
             <div key={inv.match_id} className="text-xs text-slate-600 flex justify-between gap-2">
-              <span>對象：{inv.display_label || '同課匿名同學'}</span>
+              <span>{inv.display_label || '同課匿名同學'}</span>
               <span>
                 {inv.status === 'matched'
-                  ? '已互相同意！請前往「配對與聯絡解鎖」查看 LINE / IG'
-                  : '等待對方回應中（剩餘 71:59）'}
+                  ? '已互相同意！請至「配對解鎖」查看 LINE / IG'
+                  : '等待對方同意中'}
               </span>
             </div>
           ))}

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+﻿import React, { useState, useEffect } from 'react';
 import {
   Shield,
   BookOpen,
@@ -6,10 +6,13 @@ import {
   Heart,
   Users,
   LogOut,
-  RefreshCw,
+  Pencil,
 } from 'lucide-react';
 import { useAuth } from './context/AuthContext';
 import { track1Repo } from './lib/track1Repo';
+import PhoneFrame from './components/PhoneFrame';
+import ProfileModal from './components/ProfileModal';
+import { getAvatarColor } from './components/MemberDetailModal';
 import LoginPage from './pages/LoginPage';
 import CoursePage from './pages/CoursePage';
 import ThreadPage from './pages/ThreadPage';
@@ -23,6 +26,7 @@ export default function App() {
     currentUser,
     loading,
     isSupabaseEnabled,
+    updateProfile,
     demoLoginAs,
     resetDemo,
     logout,
@@ -31,6 +35,8 @@ export default function App() {
   const [tab, setTab] = useState('courses');
   const [selectedCourseId, setSelectedCourseId] = useState(null);
   const [pendingInvitesCount, setPendingInvitesCount] = useState(0);
+  const [isMobileLayout, setIsMobileLayout] = useState(false);
+  const [showProfileModal, setShowProfileModal] = useState(false);
 
   useEffect(() => {
     if (!currentUser) {
@@ -46,24 +52,26 @@ export default function App() {
     };
   }, [currentUser, db, tab]);
 
-  if (loading) {
-    return (
-      <div className="min-h-screen bg-stone-50 flex items-center justify-center text-sm text-slate-500">
-        載入校園身分驗證中...
-      </div>
-    );
-  }
-
-  if (!currentUser) {
-    return <LoginPage />;
-  }
-
   const handleSelectTab = (nextTab) => {
-    // 直接點「匿名討論串」分頁時，先顯示各課堂彙整總覽
     if (nextTab === 'threads') {
       setSelectedCourseId(null);
     }
     setTab(nextTab);
+  };
+
+  const handleOpenThread = (courseId) => {
+    setSelectedCourseId(courseId);
+    setTab('threads');
+  };
+
+  const handleGoToMatches = () => {
+    setTab('chat');
+  };
+
+  const handleResetDemo = () => {
+    resetDemo();
+    setSelectedCourseId(null);
+    setTab('courses');
   };
 
   const navItems = [
@@ -79,54 +87,80 @@ export default function App() {
     },
   ];
 
-  return (
-    <div className="min-h-screen bg-stone-50 pb-20 md:pb-8">
-      {/* 頂部導覽列 */}
+  const mobileBottomNav = (
+    <nav aria-label="手機底部導覽" className="grid grid-cols-4 py-1.5 bg-white">
+      {navItems.map((item) => {
+        const Icon = item.icon;
+        const active = tab === item.key;
+        return (
+          <button
+            type="button"
+            key={item.key}
+            onClick={() => handleSelectTab(item.key)}
+            className={`relative flex flex-col items-center justify-center gap-0.5 py-1 text-[11px] font-medium transition ${
+              active ? 'text-slate-900' : 'text-slate-400 hover:text-slate-600'
+            }`}
+          >
+            <div className="relative">
+              <Icon className="w-5 h-5" />
+              {item.badge > 0 && (
+                <span className="absolute -top-1.5 -right-2.5 px-1.5 text-[9px] bg-slate-800 text-white rounded-full">
+                  {item.badge}
+                </span>
+              )}
+            </div>
+            <span>{item.label}</span>
+          </button>
+        );
+      })}
+    </nav>
+  );
+
+  const appBody = loading ? (
+    <div className="min-h-full bg-stone-50 flex items-center justify-center p-8 text-sm text-slate-500">
+      載入校園身分驗證中...
+    </div>
+  ) : !currentUser ? (
+    <LoginPage />
+  ) : (
+    <div className={`min-h-full bg-stone-50 ${isMobileLayout ? 'pb-4' : 'pb-8'}`}>
       <header className="bg-white border-b border-stone-200 sticky top-0 z-30">
-        <div className="max-w-4xl mx-auto px-4 h-14 flex items-center justify-between">
-          <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-lg bg-slate-800 text-white flex items-center justify-center">
-              <Shield className="w-4 h-4" />
+        <div className={`${isMobileLayout ? 'px-3.5 h-12' : 'max-w-5xl mx-auto px-4 h-14'} flex items-center justify-between`}>
+          <div className="flex items-center gap-2">
+            <div className="w-7 h-7 rounded-lg bg-slate-800 text-white flex items-center justify-center">
+              <Shield className="w-3.5 h-3.5" />
             </div>
             <span className="font-semibold text-sm text-slate-900">TableMate 課伴</span>
-            <span className="hidden sm:inline px-2 py-0.5 text-[10px] rounded-full bg-stone-100 text-slate-500 border border-stone-200">
-              {isSupabaseEnabled ? 'Supabase 連線中' : 'Demo 本地模式'}
-            </span>
           </div>
 
-          <div className="flex items-center gap-2">
-            {!isSupabaseEnabled ? (
-              <>
-                <span className="hidden sm:inline text-[11px] text-slate-400">Demo 視角：</span>
-                <select
-                  value={currentUser.user_id}
-                  onChange={(e) => demoLoginAs(e.target.value)}
-                  className="text-xs border border-stone-300 rounded-lg px-2 py-1.5 bg-stone-50 text-slate-700"
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setShowProfileModal(true)}
+              title="編輯個人卡片與 LINE / IG"
+              className="flex items-center gap-2 px-2 py-1 rounded-xl hover:bg-stone-100 transition"
+            >
+              {currentUser.avatar_url ? (
+                <img
+                  src={currentUser.avatar_url}
+                  alt={currentUser.nickname}
+                  className="w-7 h-7 rounded-lg object-cover border border-stone-200"
+                />
+              ) : (
+                <div
+                  className={`w-7 h-7 rounded-lg flex items-center justify-center text-xs font-semibold ${getAvatarColor(
+                    currentUser.nickname
+                  )}`}
                 >
-                  {demoUsers.map((u) => (
-                    <option key={u.user_id} value={u.user_id}>
-                      {u.nickname} ({u.department.slice(0, 2)})
-                    </option>
-                  ))}
-                </select>
-                <button
-                  type="button"
-                  onClick={() => {
-                    resetDemo();
-                    setSelectedCourseId(null);
-                    setTab('courses');
-                  }}
-                  title="重置 Demo 資料"
-                  className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg hover:bg-stone-100"
-                >
-                  <RefreshCw className="w-4 h-4" />
-                </button>
-              </>
-            ) : (
-              <span className="text-xs text-slate-600 font-medium">
-                {currentUser.nickname} · {currentUser.department}
+                  {(currentUser.nickname || '?').slice(0, 1)}
+                </div>
+              )}
+              <span className="text-xs text-slate-700 font-medium">
+                {currentUser.nickname}
               </span>
-            )}
+              <Pencil className="w-3 h-3 text-slate-400" />
+            </button>
+
             <button
               type="button"
               onClick={logout}
@@ -138,44 +172,42 @@ export default function App() {
           </div>
         </div>
 
-        {/* 電腦版頂部分頁列 */}
-        <div className="hidden md:flex max-w-4xl mx-auto px-4 gap-6 text-xs font-medium">
-          {navItems.map((item) => {
-            const Icon = item.icon;
-            const active = tab === item.key;
-            return (
-              <button
-                type="button"
-                key={item.key}
-                onClick={() => handleSelectTab(item.key)}
-                className={`py-2.5 border-b-2 flex items-center gap-1.5 whitespace-nowrap transition ${
-                  active
-                    ? 'border-slate-800 text-slate-900'
-                    : 'border-transparent text-slate-500 hover:text-slate-800'
-                }`}
-              >
-                <Icon className="w-3.5 h-3.5" /> {item.desktopLabel}
-                {item.badge > 0 && (
-                  <span className="px-1.5 py-0.5 text-[10px] bg-slate-800 text-white rounded-full">
-                    {item.badge}
-                  </span>
-                )}
-              </button>
-            );
-          })}
-        </div>
+        {!isMobileLayout && (
+          <div className="flex max-w-5xl mx-auto px-4 gap-6 text-xs font-medium">
+            {navItems.map((item) => {
+              const Icon = item.icon;
+              const active = tab === item.key;
+              return (
+                <button
+                  type="button"
+                  key={item.key}
+                  onClick={() => handleSelectTab(item.key)}
+                  className={`py-2.5 border-b-2 flex items-center gap-1.5 whitespace-nowrap transition ${
+                    active
+                      ? 'border-slate-800 text-slate-900'
+                      : 'border-transparent text-slate-500 hover:text-slate-800'
+                  }`}
+                >
+                  <Icon className="w-3.5 h-3.5" /> {item.desktopLabel}
+                  {item.badge > 0 && (
+                    <span className="px-1.5 py-0.5 text-[10px] bg-slate-800 text-white rounded-full">
+                      {item.badge}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        )}
       </header>
 
-      {/* 主要內容區 */}
-      <main className="max-w-4xl mx-auto px-4 py-5 sm:py-6">
+      <main className={isMobileLayout ? 'px-3 py-3.5' : 'max-w-5xl mx-auto px-4 py-5'}>
         {tab === 'courses' && (
           <CoursePage
             currentUser={currentUser}
-            onOpenThread={(courseId) => {
-              setSelectedCourseId(courseId);
-              setTab('threads');
-            }}
-            onGoToMatches={() => setTab('chat')}
+            isMobileLayout={isMobileLayout}
+            onOpenThread={handleOpenThread}
+            onGoToMatches={handleGoToMatches}
           />
         )}
         {tab === 'threads' && (
@@ -190,41 +222,33 @@ export default function App() {
             currentUser={currentUser}
             selectedCourseId={selectedCourseId}
             onSelectCourse={setSelectedCourseId}
-            onGoToMatches={() => setTab('chat')}
+            onGoToMatches={handleGoToMatches}
           />
         )}
-        {tab === 'chat' && <ChatPage db={db} currentUser={currentUser} />}
+        {tab === 'chat' && <ChatPage currentUser={currentUser} />}
       </main>
 
-      {/* 手機版底部固定導覽列 */}
-      <nav className="md:hidden fixed bottom-0 inset-x-0 bg-white border-t border-stone-200 z-30">
-        <div className="grid grid-cols-4 h-16">
-          {navItems.map((item) => {
-            const Icon = item.icon;
-            const active = tab === item.key;
-            return (
-              <button
-                type="button"
-                key={item.key}
-                onClick={() => handleSelectTab(item.key)}
-                className={`relative flex flex-col items-center justify-center gap-1 text-[11px] font-medium transition ${
-                  active ? 'text-slate-900' : 'text-slate-400'
-                }`}
-              >
-                <div className="relative">
-                  <Icon className="w-5 h-5" />
-                  {item.badge > 0 && (
-                    <span className="absolute -top-1.5 -right-2.5 px-1.5 py-0.2 text-[9px] bg-slate-800 text-white rounded-full">
-                      {item.badge}
-                    </span>
-                  )}
-                </div>
-                <span>{item.label}</span>
-              </button>
-            );
-          })}
-        </div>
-      </nav>
+      <ProfileModal
+        open={showProfileModal}
+        currentUser={currentUser}
+        onClose={() => setShowProfileModal(false)}
+        onSave={updateProfile}
+      />
     </div>
+  );
+
+  return (
+    <PhoneFrame
+      bottomNav={mobileBottomNav}
+      isSupabaseEnabled={isSupabaseEnabled}
+      demoUsers={demoUsers}
+      currentUser={currentUser}
+      onSwitchUser={demoLoginAs}
+      onResetDemo={handleResetDemo}
+      onJumpTab={handleSelectTab}
+      onMobileModeChange={setIsMobileLayout}
+    >
+      {appBody}
+    </PhoneFrame>
   );
 }

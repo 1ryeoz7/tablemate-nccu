@@ -1,17 +1,51 @@
-const STORAGE_KEY = 'tablemate_nccu_db_v1';
+﻿const STORAGE_KEY = 'tablemate_nccu_db_v1';
 
-export const TIME_SLOT_OPTIONS = [
-  { id: 'MON_3', label: '一 3 (10:10)' },
-  { id: 'MON_4', label: '一 4 (11:10)' },
-  { id: 'TUE_5', label: '二 5 (14:10)' },
-  { id: 'TUE_6', label: '二 6 (15:10)' },
-  { id: 'WED_3', label: '三 3 (10:10)' },
-  { id: 'WED_4', label: '三 4 (11:10)' },
-  { id: 'THU_5', label: '四 5 (14:10)' },
-  { id: 'THU_6', label: '四 6 (15:10)' },
+const DAY_DEFS = [
+  { key: 'MON', short: '一' },
+  { key: 'TUE', short: '二' },
+  { key: 'WED', short: '三' },
+  { key: 'THU', short: '四' },
+  { key: 'FRI', short: '五' },
 ];
 
-const SENSITIVE_KEYWORDS = ['白痴', '廢物', '垃圾', '去死', '智障'];
+const HOUR_DEFS = Array.from({ length: 13 }, (_, idx) => {
+  const startHour = 8 + idx;
+  const endHour = startHour + 1;
+  const pad = (n) => String(n).padStart(2, '0');
+  return {
+    num: idx + 1,
+    start: `${pad(startHour)}:00`,
+    end: `${pad(endHour)}:00`,
+    range: `${pad(startHour)}:00-${pad(endHour)}:00`,
+  };
+});
+
+export const TIME_SLOT_OPTIONS = DAY_DEFS.flatMap((d) =>
+  HOUR_DEFS.map((h) => ({
+    id: `${d.key}_${h.num}`,
+    label: `${d.short} ${h.range}`,
+  }))
+);
+
+function makeAvatarSvg(label, bg1, bg2) {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="${bg1}"/><stop offset="100%" stop-color="${bg2}"/></linearGradient></defs><rect width="240" height="240" fill="url(#g)"/><circle cx="120" cy="96" r="42" fill="rgba(255,255,255,0.22)"/><path d="M52 214c12-40 42-60 68-60s56 20 68 60" fill="rgba(255,255,255,0.22)"/><text x="120" y="132" text-anchor="middle" fill="#ffffff" font-size="64" font-family="sans-serif" font-weight="700">${label}</text></svg>`;
+  return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
+}
+
+export const SENSITIVE_KEYWORDS = [
+  '白痴',
+  '白癡',
+  '廢物',
+  '垃圾',
+  '去死',
+  '智障',
+  '低能',
+  '腦殘',
+  '幹你娘',
+  '靠北',
+  '滾蛋',
+  '畜生',
+];
 
 const INITIAL_DB = {
   users: [
@@ -20,24 +54,33 @@ const INITIAL_DB = {
       nccu_email: '113306001@g.nccu.edu.tw',
       nickname: '若羽',
       department: '資訊管理學系 二年級',
-      bio: '喜歡排球、找一起做系統分析專案和讀書的夥伴。',
-      interests: ['系統分析', '排球', '咖啡廳讀書'],
+      avatar_url: makeAvatarSvg('羽', '#334155', '#0f172a'),
+      bio: '喜歡排球、找一起做系統分析專案和讀書的夥伴，期中期末歡迎約咖啡廳一起趕進度！',
+      interests: ['系統分析', '排球', '咖啡廳讀書', '電影'],
+      line_id: 'ryeo_nccu',
+      ig_account: '@ryeo.life',
     },
     {
       user_id: 'u_b',
       nccu_email: '113306002@g.nccu.edu.tw',
       nickname: '以珊',
       department: '資訊管理學系 二年級',
-      bio: '期末趕工中，歡迎同課同學交流考古題與筆記！',
-      interests: ['UI設計', '電影', '手搖微糖'],
+      avatar_url: makeAvatarSvg('珊', '#047857', '#064e3b'),
+      bio: '期末趕工中，歡迎同課同學交流考古題與筆記，也可以一起討論 UI 設計！',
+      interests: ['UI設計', '電影', '手搖微糖', '攝影'],
+      line_id: 'yishan_0402',
+      ig_account: '@yishan.design',
     },
     {
       user_id: 'u_c',
       nccu_email: '113305018@g.nccu.edu.tw',
       nickname: '阿哲',
       department: '金融學系 二年級',
-      bio: '修很多商院的課，求統計學大神救命。',
-      interests: ['量化分析', '重訓', '桌遊'],
+      avatar_url: makeAvatarSvg('哲', '#b45309', '#78350f'),
+      bio: '修很多商院的課，求統計學與資料結構大神救命，下課常去政大健身房。',
+      interests: ['量化分析', '重訓', '桌遊', '財金'],
+      line_id: 'azhe_fin',
+      ig_account: '@azhe.gym',
     },
   ],
   courses: [
@@ -47,7 +90,7 @@ const INITIAL_DB = {
       course_code: '306012001',
       course_name: '系統分析與設計',
       professor: '陳教授',
-      time_slots: ['TUE_5', 'TUE_6'],
+      time_slots: ['TUE_7', 'TUE_8'],
     },
     {
       course_id: 'c_ds',
@@ -58,12 +101,20 @@ const INITIAL_DB = {
       time_slots: ['MON_3', 'MON_4'],
     },
     {
+      course_id: 'c_night',
+      semester: '115-1',
+      course_code: '041005001',
+      course_name: '數位創新與創業實作',
+      professor: '吳教授',
+      time_slots: ['WED_11', 'WED_12', 'WED_13'],
+    },
+    {
       course_id: 'c_conflict',
       semester: '115-1',
       course_code: '302011001',
       course_name: '財務管理（測試衝堂用）',
       professor: '王教授',
-      time_slots: ['TUE_6'], // 與系統分析與設計衝堂
+      time_slots: ['TUE_8'],
     },
   ],
   userCourses: [
@@ -71,7 +122,6 @@ const INITIAL_DB = {
     { user_id: 'u_b', course_id: 'c_sad' },
     { user_id: 'u_c', course_id: 'c_sad' },
   ],
-  // thread_tokens 隔離真實 user_id，同使用者跨討論串會有不同 display_uuid
   threadTokens: [
     { token_id: 'tk_1', thread_id: 'th_1', user_id: 'u_b', display_uuid: '匿名 #B4F2' },
     { token_id: 'tk_2', thread_id: 'th_1', user_id: 'u_c', display_uuid: '匿名 #C9A1' },
@@ -105,8 +155,8 @@ const INITIAL_DB = {
     },
   ],
   matchesInvites: [],
-  messages: [],
-  blockList: [], // { blocker_id, blocked_id, private_memo }
+  muteList: [],
+  blockList: [],
 };
 
 export function loadDB() {
@@ -116,7 +166,10 @@ export function loadDB() {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(INITIAL_DB));
       return structuredClone(INITIAL_DB);
     }
-    return JSON.parse(raw);
+    const parsed = JSON.parse(raw);
+    if (!parsed.muteList) parsed.muteList = [];
+    if (!parsed.blockList) parsed.blockList = [];
+    return parsed;
   } catch {
     return structuredClone(INITIAL_DB);
   }
@@ -132,12 +185,54 @@ export function resetDemoDB() {
   window.dispatchEvent(new Event('tablemate-sync'));
 }
 
-export function maskSensitiveText(text) {
-  let result = text;
+export function hasSensitiveWords(text = '') {
+  return SENSITIVE_KEYWORDS.some((word) => text.includes(word));
+}
+
+export function maskSensitiveText(text = '') {
+  let result = String(text);
   for (const word of SENSITIVE_KEYWORDS) {
     result = result.replaceAll(word, '***');
   }
   return result;
+}
+
+export function updateUserAvatar(userId, avatarUrl) {
+  return updateUserProfile(userId, { avatar_url: avatarUrl });
+}
+
+export function updateUserProfile(userId, patch = {}) {
+  const db = loadDB();
+  const user = db.users.find((u) => u.user_id === userId);
+  if (!user) return { ok: false, error: '找不到使用者' };
+
+  if (typeof patch.nickname === 'string' && patch.nickname.trim()) {
+    user.nickname = maskSensitiveText(patch.nickname.trim());
+  }
+  if (typeof patch.department === 'string' && patch.department.trim()) {
+    user.department = maskSensitiveText(patch.department.trim());
+  }
+  if (typeof patch.bio === 'string') {
+    user.bio = maskSensitiveText(patch.bio.trim());
+  }
+  if (typeof patch.line_id === 'string') {
+    user.line_id = patch.line_id.trim();
+  }
+  if (typeof patch.ig_account === 'string') {
+    user.ig_account = patch.ig_account.trim();
+  }
+  if (typeof patch.avatar_url === 'string') {
+    user.avatar_url = patch.avatar_url;
+  }
+  if (Array.isArray(patch.interests)) {
+    user.interests = patch.interests
+      .map((t) => maskSensitiveText(String(t).trim()))
+      .filter(Boolean)
+      .slice(0, 8);
+  }
+
+  saveDB(db);
+  return { ok: true, user };
 }
 
 function getOrCreateToken(db, threadId, userId) {
@@ -157,7 +252,6 @@ function getOrCreateToken(db, threadId, userId) {
   return token;
 }
 
-// 1. 衝堂檢查並加課
 export function enrollCourse(userId, courseId) {
   const db = loadDB();
   if (db.userCourses.some((uc) => uc.user_id === userId && uc.course_id === courseId)) {
@@ -187,7 +281,6 @@ export function enrollCourse(userId, courseId) {
   return { ok: true };
 }
 
-// 2. 隨需建課並自動檢查衝堂
 export function createAndEnrollCourse(userId, { course_code, course_name, professor, time_slots }) {
   const db = loadDB();
   if (!course_code.trim() || !course_name.trim() || !professor.trim() || time_slots.length === 0) {
@@ -204,8 +297,8 @@ export function createAndEnrollCourse(userId, { course_code, course_name, profes
     course_id: `c_${Date.now()}`,
     semester: '115-1',
     course_code: course_code.trim(),
-    course_name: course_name.trim(),
-    professor: professor.trim(),
+    course_name: maskSensitiveText(course_name.trim()),
+    professor: maskSensitiveText(professor.trim()),
     time_slots,
   };
   db.courses.push(newCourse);
@@ -213,7 +306,6 @@ export function createAndEnrollCourse(userId, { course_code, course_name, profes
 
   const enrollResult = enrollCourse(userId, newCourse.course_id);
   if (!enrollResult.ok) {
-    // 衝堂時仍保留課程或回滾，此處直接回滾避免髒資料
     const rollbackDB = loadDB();
     rollbackDB.courses = rollbackDB.courses.filter((c) => c.course_id !== newCourse.course_id);
     saveDB(rollbackDB);
@@ -222,11 +314,11 @@ export function createAndEnrollCourse(userId, { course_code, course_name, profes
   return { ok: true, course: newCourse };
 }
 
-// 3. 匿名發文（自動配發單串 UUID + 敏感字遮蔽）
 export function createAnonymousPost(userId, courseId, title, content) {
   const db = loadDB();
   const threadId = `th_${Date.now()}`;
   const token = getOrCreateToken(db, threadId, userId);
+  const filtered = hasSensitiveWords(title) || hasSensitiveWords(content);
 
   const post = {
     post_id: `p_${Date.now()}`,
@@ -243,10 +335,9 @@ export function createAnonymousPost(userId, courseId, title, content) {
   };
   db.posts.unshift(post);
   saveDB(db);
-  return { ok: true, post };
+  return { ok: true, post, filtered };
 }
 
-// 4. 推 / 噓 / 檢舉（淨噓 >= 5 或 檢舉 >= 3 自動折疊，絕不誤刪）
 export function reactToPost(postId, action) {
   const db = loadDB();
   const post = db.posts.find((p) => p.post_id === postId);
@@ -262,34 +353,25 @@ export function reactToPost(postId, action) {
   saveDB(db);
 }
 
-// 5. 發送雙盲邀請（含每週 3 次配額 + 黑洞抑制引擎）
 export function sendDoubleBlindInvite(senderId, targetTokenId) {
   const db = loadDB();
   const token = db.threadTokens.find((t) => t.token_id === targetTokenId);
   if (!token) return { ok: false, error: '找不到該匿名發言者' };
   if (token.user_id === senderId) return { ok: false, error: '無法對自己發送雙盲邀請' };
 
-  const sentCount = db.matchesInvites.filter(
-    (m) => m.sender_id === senderId && m.source_type === 'double_blind'
-  ).length;
-  if (sentCount >= 3) {
-    return { ok: false, error: '本週雙盲交友邀請配額（3次）已用盡！' };
-  }
-
   const alreadyExists = db.matchesInvites.some(
     (m) =>
-      (m.sender_id === senderId && m.receiver_id === token.user_id) ||
-      (m.sender_id === token.user_id && m.receiver_id === senderId)
+      ((m.sender_id === senderId && m.receiver_id === token.user_id) ||
+        (m.sender_id === token.user_id && m.receiver_id === senderId)) &&
+      m.status !== 'declined'
   );
   if (alreadyExists) {
-    return { ok: false, error: '你已對該同學送出過邀請或已成為好友。' };
+    return { ok: false, error: '你已對該同學送出過邀請或已成功配對。' };
   }
 
-  // 黑洞判定：雙方任一方向存在黑名單關係，強制靜默抑制
-  const isBlocked = db.blockList.some(
-    (b) =>
-      (b.blocker_id === senderId && b.blocked_id === token.user_id) ||
-      (b.blocker_id === token.user_id && b.blocked_id === senderId)
+  const mutes = db.muteList || [];
+  const isMutedByTarget = mutes.some(
+    (b) => b.muter_id === token.user_id && b.muted_id === senderId
   );
 
   db.matchesInvites.push({
@@ -297,76 +379,57 @@ export function sendDoubleBlindInvite(senderId, targetTokenId) {
     sender_id: senderId,
     receiver_id: token.user_id,
     source_type: 'double_blind',
-    status: isBlocked ? 'suppressed' : 'pending',
+    status: 'pending',
+    is_muted: isMutedByTarget,
     display_label: token.display_uuid,
     created_at: '剛剛',
   });
   saveDB(db);
 
-  // 無論是否落入黑洞，發送者皆收到相同回饋（維持假倒數）
   return {
     ok: true,
-    message: '雙盲邀請已送出！若對方於 72 小時內同意，雙方將解鎖實名卡片。',
+    message: '雙盲邀請已送出！若對方同意，雙方將解鎖實名與 LINE / IG 聯絡方式。',
   };
 }
 
-// 6. 回應雙盲邀請
 export function respondInvite(matchId, accept) {
   const db = loadDB();
   const match = db.matchesInvites.find((m) => m.match_id === matchId);
   if (!match) return;
   match.status = accept ? 'matched' : 'declined';
+  if (accept) match.is_muted = false;
   saveDB(db);
 }
 
-// 7. 單向影子封鎖（含私有社交備忘錄）
-export function shadowBlockUser(blockerId, blockedId, memo = '') {
+export function muteUser(muterId, mutedId, memo = '') {
   const db = loadDB();
-  const exists = db.blockList.find(
-    (b) => b.blocker_id === blockerId && b.blocked_id === blockedId
-  );
+  if (!db.muteList) db.muteList = [];
+  const cleanMemo = maskSensitiveText(memo.trim());
+  const exists = db.muteList.find((m) => m.muter_id === muterId && m.muted_id === mutedId);
   if (exists) {
-    exists.private_memo = memo;
+    exists.private_memo = cleanMemo || exists.private_memo;
   } else {
-    db.blockList.push({
-      blocker_id: blockerId,
-      blocked_id: blockedId,
-      block_type: 'shadow_block',
-      private_memo: memo || '已啟動單向影子封鎖',
+    db.muteList.push({
+      muter_id: muterId,
+      muted_id: mutedId,
+      private_memo: cleanMemo || '已加入靜音折疊',
     });
   }
-  saveDB(db);
-}
-
-export function unblockUser(blockerId, blockedId) {
-  const db = loadDB();
-  db.blockList = db.blockList.filter(
-    (b) => !(b.blocker_id === blockerId && b.blocked_id === blockedId)
-  );
-  saveDB(db);
-}
-
-// 8. 傳送私訊（自動執行單向影子封鎖標記）
-export function sendPrivateMessage(matchId, senderId, content) {
-  if (!content.trim()) return;
-  const db = loadDB();
-  const match = db.matchesInvites.find((m) => m.match_id === matchId);
-  if (!match) return;
-
-  const receiverId = match.sender_id === senderId ? match.receiver_id : match.sender_id;
-
-  // 若接收者已封鎖發送者，寫入資料庫但標記為 is_shadow_blocked = true
-  const isShadowBlocked = db.blockList.some(
-    (b) => b.blocker_id === receiverId && b.blocked_id === senderId
-  );
-
-  db.messages.push({
-    msg_id: `msg_${Date.now()}`,
-    match_id: matchId,
-    sender_id: senderId,
-    content: content.trim(),
-    is_shadow_blocked: isShadowBlocked,
-    created_at: new Date().toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit' }),
+  db.matchesInvites.forEach((m) => {
+    if (m.sender_id === mutedId && m.receiver_id === muterId && m.status === 'pending') {
+      m.is_muted = true;
+    }
   });
   saveDB(db);
 }
+
+export function unmuteUser(muterId, mutedId) {
+  const db = loadDB();
+  db.muteList = (db.muteList || []).filter(
+    (m) => !(m.muter_id === muterId && m.muted_id === mutedId)
+  );
+  saveDB(db);
+}
+
+export const shadowBlockUser = muteUser;
+export const unblockUser = unmuteUser;

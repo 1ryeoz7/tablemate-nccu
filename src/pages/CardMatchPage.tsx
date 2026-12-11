@@ -60,13 +60,18 @@ export default function CardMatchPage({
 
   const handleLike = async (targetUserId) => {
     setSubmitting(true);
-    const res = await track1Repo.sendCardLike(currentUser.user_id, targetUserId);
-    setSubmitting(false);
-    setToast({
-      type: res.ok ? 'ok' : 'err',
-      text: res.ok ? res.message : res.error || '操作失敗',
-    });
-    if (res.ok) fetchClassmates();
+    try {
+      const res = await track1Repo.sendCardLike(currentUser.user_id, targetUserId);
+      setToast({
+        type: res.ok ? 'ok' : 'err',
+        text: res.ok ? res.message : res.error || '操作失敗',
+      });
+      if (res.ok) await fetchClassmates();
+    } catch (err) {
+      setToast({ type: 'err', text: err.message || '操作失敗，請稍後再試。' });
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   if (loading) {

@@ -1,0 +1,105 @@
+﻿import assert from 'node:assert/strict';
+
+const memoryStore = new Map();
+globalThis.localStorage = {
+  getItem: (k) => (memoryStore.has(k) ? memoryStore.get(k) : null),
+  setItem: (k, v) => memoryStore.set(k, String(v)),
+  removeItem: (k) => memoryStore.delete(k),
+  clear: () => memoryStore.clear(),
+};
+globalThis.Event = class Event {
+  constructor(type) {
+    this.type = type;
+  }
+};
+globalThis.window = {
+  dispatchEvent: () => {},
+};
+
+const store = await import('../src/lib/demoStore.js');
+
+let passed = 0;
+function test(name, fn) {
+  store.resetDemoDB();
+  fn();
+  passed += 1;
+  console.log(`PASS: ${name}`);
+}
+
+test('1. 衝堂互斥：加入重疊時段課程（TUE_8）應阻擋', () => {
+  const res = store.enrollCourse('u_a', 'c_conflict');
+  assert.equal(res.ok, false);
+  assert.match(res.error, /衝堂/);
+});
+
+test('2. 正常加課：加入不衝堂課程（資料結構、晚間課）應成功', () => {
+  assert.equal(store.enrollCourse('u_a', 'c_ds').ok, true);
+  assert.equal(store.enrollCourse('u_a', 'c_night').ok, true);
+});
+
+test('3. 敏感字過濾：標題與內文敏感字皆自動遮蔽為 *** 且回傳 filtered=true', () => {
+  const res = store.createAnonymousPost('u_a', 'c_sad', '這垃圾考題', '寫到像白痴一樣');
+  assert.equal(res.ok, true);
+  assert.equal(res.filtered, true);
+  assert.equal(res.post.title.includes('垃圾'), false);
+  assert.equal(res.post.content.includes('白痴'), false);
+});
+
+test('4. 軟性折疊（檢舉 3 次）：自動折疊但保留原內容', () => {
+  store.reactToPost('p_1', 'report');
+  store.reactToPost('p_1', 'report');
+  store.reactToPost('p_1', 'report');
+  const post = store.loadDB().posts.find((p) => p.post_id === 'p_1');
+  assert.equal(post.is_folded, true);
+  assert.ok(post.content.length > 0);
+});
+
+test('5. 軟性折疊（淨噓 >= 5）：連續按噓達閾值觸發折疊', () => {
+  for (let i = 0; i < 8; i += 1) {
+    store.reactToPost('p_2', 'downvote');
+  }
+  const post = store.loadDB().posts.find((p) => p.post_id === 'p_2');
+  assert.equal(post.is_folded, true);
+});
+
+test('6. 移除雙盲配額上限：連續發送邀請不受 3 次限制', () => {
+  assert.equal(store.sendDoubleBlindInvite('u_a', 'tk_1').ok, true);
+  assert.equal(store.sendDoubleBlindInvite('u_a', 'tk_2').ok, true);
+});
+
+test('7. 靜音折疊隔離：被靜音者發送邀請標記 is_muted=true', () => {
+  store.muteUser('u_b', 'u_a', '分組聯絡不回');
+  const res = store.sendDoubleBlindInvite('u_a', 'tk_1');
+  assert.equal(res.ok, true);
+  const inv = store.loadDB().matchesInvites[0];
+  assert.equal(inv.status, 'pending');
+  assert.equal(inv.is_muted, true);
+});
+
+test('8. 頭貼與個人資料更新：可修改 LINE、IG、頭貼、標籤並過濾自介敏感字', () => {
+  const res = store.updateUserProfile('u_a', {
+    nickname: '若羽更新',
+    line_id: 'new_line_88',
+    ig_account: '@new_ig',
+    bio: '討厭垃圾組員但喜歡排球',
+    interests: ['排球', '系統分析'],
+    avatar_url: 'data:image/jpeg;base64,TEST',
+  });
+  assert.equal(res.ok, true);
+  const u = store.loadDB().users.find((x) => x.user_id === 'u_a');
+  assert.equal(u.line_id, 'new_line_88');
+  assert.equal(u.ig_account, '@new_ig');
+  assert.equal(u.avatar_url, 'data:image/jpeg;base64,TEST');
+  assert.equal(u.bio.includes('垃圾'), false);
+});
+
+test('9. 同意邀請解鎖：respondInvite(true) 後狀態轉為 matched 且解除 is_muted', () => {
+  store.sendDoubleBlindInvite('u_a', 'tk_1');
+  const inv = store.loadDB().matchesInvites[0];
+  store.respondInvite(inv.match_id, true);
+  const updated = store.loadDB().matchesInvites.find((m) => m.match_id === inv.match_id);
+  assert.equal(updated.status, 'matched');
+  assert.equal(updated.is_muted, false);
+});
+
+console.log(`\n全部 ${passed} 項 TableMate 業務邏輯測試皆通過！`);

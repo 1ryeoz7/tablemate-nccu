@@ -1,6 +1,6 @@
-import React, { createContext, useContext, useEffect, useState } from 'react';
+﻿import React, { createContext, useContext, useEffect, useState } from 'react';
 import { supabase, isSupabaseEnabled } from '../lib/supabaseClient';
-import { loadDB, resetDemoDB } from '../lib/demoStore';
+import { loadDB, resetDemoDB, updateUserProfile, maskSensitiveText } from '../lib/demoStore';
 
 const AuthContext = createContext(null);
 const NCCU_EMAIL_REGEX = /@(g\.)?nccu\.edu\.tw$/i;
@@ -11,7 +11,6 @@ export function AuthProvider({ children }) {
   const [supabaseUser, setSupabaseUser] = useState(null);
   const [loading, setLoading] = useState(isSupabaseEnabled);
 
-  // Demo 模式：監聽同分頁與跨分頁同步
   useEffect(() => {
     const sync = () => setDb(loadDB());
     window.addEventListener('tablemate-sync', sync);
@@ -22,7 +21,6 @@ export function AuthProvider({ children }) {
     };
   }, []);
 
-  // Supabase 模式：監聽真實登入狀態並自動同步 public.users
   useEffect(() => {
     if (!isSupabaseEnabled) return;
 
@@ -49,8 +47,12 @@ export function AuthProvider({ children }) {
         user_id: authUser.id,
         nccu_email: authUser.email,
         nickname: authUser.email.split('@')[0],
-        department: '資訊管理學系',
+        department: '政治大學',
+        avatar_url: '',
         bio: '',
+        interests: [],
+        line_id: '',
+        ig_account: '',
       };
 
       const { data: created } = await supabase
@@ -117,6 +119,37 @@ export function AuthProvider({ children }) {
     return error ? { ok: false, error: error.message } : { ok: true };
   };
 
+  const updateProfile = async (patch) => {
+    if (!currentUser) return { ok: false, error: '尚未登入' };
+
+    if (!isSupabaseEnabled) {
+      return updateUserProfile(currentUser.user_id, patch);
+    }
+
+    const payload = {
+      nickname: maskSensitiveText((patch.nickname || currentUser.nickname).trim()),
+      department: maskSensitiveText((patch.department || currentUser.department).trim()),
+      bio: maskSensitiveText((patch.bio ?? '').trim()),
+      line_id: (patch.line_id ?? '').trim(),
+      ig_account: (patch.ig_account ?? '').trim(),
+      avatar_url: patch.avatar_url ?? currentUser.avatar_url ?? '',
+      interests: Array.isArray(patch.interests)
+        ? patch.interests.map((t) => maskSensitiveText(String(t).trim())).filter(Boolean).slice(0, 8)
+        : currentUser.interests || [],
+    };
+
+    const { data, error } = await supabase
+      .from('users')
+      .update(payload)
+      .eq('user_id', currentUser.user_id)
+      .select()
+      .single();
+
+    if (error) return { ok: false, error: error.message };
+    setSupabaseUser(data);
+    return { ok: true, user: data };
+  };
+
   const demoLoginAs = (userId) => {
     if (!isSupabaseEnabled) setCurrentUserId(userId);
   };
@@ -144,6 +177,7 @@ export function AuthProvider({ children }) {
         isSupabaseEnabled,
         sendOtp,
         verifyOtp,
+        updateProfile,
         demoLoginAs,
         resetDemo,
         logout,
