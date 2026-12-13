@@ -35,7 +35,6 @@ export default function App() {
   const [tab, setTab] = useState('courses');
   const [selectedCourseId, setSelectedCourseId] = useState(null);
   const [pendingInvitesCount, setPendingInvitesCount] = useState(0);
-  const [isMobileLayout, setIsMobileLayout] = useState(false);
   const [showProfileModal, setShowProfileModal] = useState(false);
 
   useEffect(() => {
@@ -75,16 +74,10 @@ export default function App() {
   };
 
   const navItems = [
-    { key: 'courses', label: '課表', desktopLabel: '我的課表與防衝堂', icon: BookOpen },
-    { key: 'threads', label: '討論串', desktopLabel: '匿名課程討論串', icon: MessageSquare },
-    { key: 'cards', label: '同課認識', desktopLabel: '同課卡片互讚', icon: Heart },
-    {
-      key: 'chat',
-      label: '配對解鎖',
-      desktopLabel: '配對與聯絡解鎖',
-      icon: Users,
-      badge: pendingInvitesCount,
-    },
+    { key: 'courses', label: '課表', icon: BookOpen },
+    { key: 'threads', label: '討論串', icon: MessageSquare },
+    { key: 'cards', label: '同課認識', icon: Heart },
+    { key: 'chat', label: '配對解鎖', icon: Users, badge: pendingInvitesCount },
   ];
 
   const mobileBottomNav = (
@@ -123,9 +116,10 @@ export default function App() {
   ) : !currentUser ? (
     <LoginPage />
   ) : (
-    <div className={`min-h-full bg-stone-50 ${isMobileLayout ? 'pb-4' : 'pb-8'}`}>
+    <div className="min-h-full bg-stone-50 pb-4">
+      {/* 純手機精簡頂部標題列 */}
       <header className="bg-white border-b border-stone-200 sticky top-0 z-30">
-        <div className={`${isMobileLayout ? 'px-3.5 h-12' : 'max-w-5xl mx-auto px-4 h-14'} flex items-center justify-between`}>
+        <div className="px-3.5 h-12 flex items-center justify-between">
           <div className="flex items-center gap-2">
             <div className="w-7 h-7 rounded-lg bg-slate-800 text-white flex items-center justify-center">
               <Shield className="w-3.5 h-3.5" />
@@ -138,7 +132,7 @@ export default function App() {
               type="button"
               onClick={() => setShowProfileModal(true)}
               title="編輯個人卡片與 LINE / IG"
-              className="flex items-center gap-2 px-2 py-1 rounded-xl hover:bg-stone-100 transition"
+              className="flex items-center gap-1.5 px-2 py-1 rounded-xl hover:bg-stone-100 transition"
             >
               {currentUser.avatar_url ? (
                 <img
@@ -171,41 +165,14 @@ export default function App() {
             </button>
           </div>
         </div>
-
-        {!isMobileLayout && (
-          <div className="flex max-w-5xl mx-auto px-4 gap-6 text-xs font-medium">
-            {navItems.map((item) => {
-              const Icon = item.icon;
-              const active = tab === item.key;
-              return (
-                <button
-                  type="button"
-                  key={item.key}
-                  onClick={() => handleSelectTab(item.key)}
-                  className={`py-2.5 border-b-2 flex items-center gap-1.5 whitespace-nowrap transition ${
-                    active
-                      ? 'border-slate-800 text-slate-900'
-                      : 'border-transparent text-slate-500 hover:text-slate-800'
-                  }`}
-                >
-                  <Icon className="w-3.5 h-3.5" /> {item.desktopLabel}
-                  {item.badge > 0 && (
-                    <span className="px-1.5 py-0.5 text-[10px] bg-slate-800 text-white rounded-full">
-                      {item.badge}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </div>
-        )}
       </header>
 
-      <main className={isMobileLayout ? 'px-3 py-3.5' : 'max-w-5xl mx-auto px-4 py-5'}>
+      {/* 主要內容區（統一手機寬度內距） */}
+      <main className="px-3 py-3.5">
         {tab === 'courses' && (
           <CoursePage
             currentUser={currentUser}
-            isMobileLayout={isMobileLayout}
+            isMobileLayout={true}
             onOpenThread={handleOpenThread}
             onGoToMatches={handleGoToMatches}
           />
@@ -246,7 +213,6 @@ export default function App() {
       onSwitchUser={demoLoginAs}
       onResetDemo={handleResetDemo}
       onJumpTab={handleSelectTab}
-      onMobileModeChange={setIsMobileLayout}
     >
       {appBody}
     </PhoneFrame>

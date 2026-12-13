@@ -249,7 +249,7 @@ begin
     v_clean_content := replace(v_clean_content, v_kw.keyword, '***');
   end loop;
 
-  v_display_uuid := '匿名 #' || upper(substring(encode(gen_random_bytes(2), 'hex') from 1 for 4));
+  v_display_uuid := '匿名 #' || upper(substring(replace(gen_random_uuid()::text, '-', '') from 1 for 4));
 
   insert into public.thread_tokens (thread_id, user_id, display_uuid)
   values (v_thread_id, auth.uid(), v_display_uuid)
@@ -416,3 +416,6 @@ values
   ('115-1', '041005001', '數位創新與創業實作', '吳教授', array['WED_11', 'WED_12', 'WED_13']),
   ('115-1', '302011001', '財務管理（測試衝堂用）', '王教授', array['TUE_8'])
 on conflict do nothing;
+
+grant select on public.anonymous_posts_view to authenticated;
+
