@@ -1,23 +1,63 @@
-﻿import React, { useState, useEffect } from 'react';
-import {
-  Shield,
-  BookOpen,
-  MessageSquare,
-  Heart,
-  Users,
-  LogOut,
-  Pencil,
-} from 'lucide-react';
-import { useAuth } from './context/AuthContext';
-import { track1Repo } from './lib/track1Repo';
-import PhoneFrame from './components/PhoneFrame';
-import ProfileModal from './components/ProfileModal';
-import { getAvatarColor } from './components/MemberDetailModal';
-import LoginPage from './pages/LoginPage';
-import CoursePage from './pages/CoursePage';
-import ThreadPage from './pages/ThreadPage';
-import CardMatchPage from './pages/CardMatchPage';
-import ChatPage from './pages/ChatPage';
+﻿import React, { useState, useEffect } from "react";
+import { Shield, BookOpen, MessageSquare, Heart, Users, LogOut, Pencil } from "lucide-react";
+import { useAuth } from "./context/AuthContext";
+import { track1Repo } from "./lib/track1Repo";
+import PhoneFrame from "./components/PhoneFrame";
+import ProfileModal from "./components/ProfileModal";
+import { getAvatarColor } from "./components/MemberDetailModal";
+import MobileTableMateApp from "./components/MobileTableMateApp";
+import LoginPage from "./pages/LoginPage";
+import CardMatchPage from "./pages/CardMatchPage";
+import ChatPage from "./pages/ChatPage";
+
+const DEMO_COURSES = [
+  {
+    id: "c-101",
+    name: "系統分析與設計",
+    day_of_week: 2,
+    start_time: "14:00",
+    end_time: "16:00",
+    location: "115-1 · TUE_7, TUE_8",
+    instructor: "陳教授",
+  },
+  {
+    id: "c-102",
+    name: "資料結構",
+    day_of_week: 1,
+    start_time: "10:00",
+    end_time: "12:00",
+    location: "115-1 · MON_3, MON_4",
+    instructor: "林教授",
+  },
+];
+
+const DEMO_MEMBERS = {
+  "c-101": [
+    {
+      id: "demo-1",
+      name: "林姿妤",
+      department: "資管三",
+      tags: ["想找期末組員", "前端/UI"],
+      bio: "喜歡把複雜流程拆成簡單畫面，期中期末都會提前對進度。",
+    },
+    {
+      id: "demo-2",
+      name: "張哲瑋",
+      department: "金融二",
+      tags: ["資料整理", "簡報排版"],
+      bio: "負責彙整訪談與流程圖，歡迎一起討論專案方向。",
+    },
+  ],
+  "c-102": [
+    {
+      id: "demo-3",
+      name: "黃柏翰",
+      department: "資管二",
+      tags: ["演算法刷題", "除錯小幫手"],
+      bio: "習慣先把邊界條件想清楚再寫程式，歡迎一起討論。",
+    },
+  ],
+};
 
 export default function App() {
   const {
@@ -32,10 +72,14 @@ export default function App() {
     logout,
   } = useAuth();
 
-  const [tab, setTab] = useState('courses');
+  const [tab, setTab] = useState("courses");
   const [selectedCourseId, setSelectedCourseId] = useState(null);
   const [pendingInvitesCount, setPendingInvitesCount] = useState(0);
   const [showProfileModal, setShowProfileModal] = useState(false);
+
+  const [myCourses, setMyCourses] = useState([DEMO_COURSES[0]]);
+  const [threadsByCourse, setThreadsByCourse] = useState({});
+  const [likedUserIds, setLikedUserIds] = useState([]);
 
   useEffect(() => {
     if (!currentUser) {
@@ -52,32 +96,49 @@ export default function App() {
   }, [currentUser, db, tab]);
 
   const handleSelectTab = (nextTab) => {
-    if (nextTab === 'threads') {
+    if (nextTab === "threads") {
       setSelectedCourseId(null);
     }
     setTab(nextTab);
   };
 
-  const handleOpenThread = (courseId) => {
-    setSelectedCourseId(courseId);
-    setTab('threads');
-  };
-
   const handleGoToMatches = () => {
-    setTab('chat');
+    setTab("chat");
   };
 
   const handleResetDemo = () => {
     resetDemo();
     setSelectedCourseId(null);
-    setTab('courses');
+    setTab("courses");
+  };
+
+  const handleAddCourseToSchedule = (course) => {
+    setMyCourses((prev) => (prev.some((c) => c.id === course.id) ? prev : [...prev, course]));
+  };
+
+  const handleToggleLike = (memberId) => {
+    setLikedUserIds((prev) =>
+      prev.includes(memberId) ? prev.filter((id) => id !== memberId) : [...prev, memberId]
+    );
+  };
+
+  const handleCreateAnonymousPost = (courseId, content) => {
+    const newPost = {
+      id: `t-${Date.now()}`,
+      content,
+      created_at: "剛剛",
+    };
+    setThreadsByCourse((prev) => ({
+      ...prev,
+      [courseId]: [newPost, ...(prev[courseId] || [])],
+    }));
   };
 
   const navItems = [
-    { key: 'courses', label: '課表', icon: BookOpen },
-    { key: 'threads', label: '討論串', icon: MessageSquare },
-    { key: 'cards', label: '同課認識', icon: Heart },
-    { key: 'chat', label: '配對解鎖', icon: Users, badge: pendingInvitesCount },
+    { key: "courses", label: "課表", icon: BookOpen },
+    { key: "threads", label: "討論串", icon: MessageSquare },
+    { key: "cards", label: "同課認識", icon: Heart },
+    { key: "chat", label: "配對解鎖", icon: Users, badge: pendingInvitesCount },
   ];
 
   const mobileBottomNav = (
@@ -91,7 +152,7 @@ export default function App() {
             key={item.key}
             onClick={() => handleSelectTab(item.key)}
             className={`relative flex flex-col items-center justify-center gap-0.5 py-1 text-[11px] font-medium transition ${
-              active ? 'text-slate-900' : 'text-slate-400 hover:text-slate-600'
+              active ? "text-slate-900" : "text-slate-400 hover:text-slate-600"
             }`}
           >
             <div className="relative">
@@ -117,7 +178,6 @@ export default function App() {
     <LoginPage />
   ) : (
     <div className="min-h-full bg-stone-50 pb-4">
-      {/* 純手機精簡頂部標題列 */}
       <header className="bg-white border-b border-stone-200 sticky top-0 z-30">
         <div className="px-3.5 h-12 flex items-center justify-between">
           <div className="flex items-center gap-2">
@@ -146,7 +206,7 @@ export default function App() {
                     currentUser.nickname
                   )}`}
                 >
-                  {(currentUser.nickname || '?').slice(0, 1)}
+                  {(currentUser.nickname || "?").slice(0, 1)}
                 </div>
               )}
               <span className="text-xs text-slate-700 font-medium">
@@ -167,24 +227,20 @@ export default function App() {
         </div>
       </header>
 
-      {/* 主要內容區（統一手機寬度內距） */}
-      <main className="px-3 py-3.5">
-        {tab === 'courses' && (
-          <CoursePage
-            currentUser={currentUser}
-            isMobileLayout={true}
-            onOpenThread={handleOpenThread}
-            onGoToMatches={handleGoToMatches}
+      <main className="px-2 py-2">
+        {(tab === "courses" || tab === "threads") && (
+          <MobileTableMateApp
+            courses={myCourses}
+            availableCourses={DEMO_COURSES}
+            membersByCourse={DEMO_MEMBERS}
+            threadsByCourse={threadsByCourse}
+            likedUserIds={likedUserIds}
+            onToggleLike={handleToggleLike}
+            onCreateAnonymousPost={handleCreateAnonymousPost}
+            onAddCourseToSchedule={handleAddCourseToSchedule}
           />
         )}
-        {tab === 'threads' && (
-          <ThreadPage
-            currentUser={currentUser}
-            selectedCourseId={selectedCourseId}
-            onSelectCourse={setSelectedCourseId}
-          />
-        )}
-        {tab === 'cards' && (
+        {tab === "cards" && (
           <CardMatchPage
             currentUser={currentUser}
             selectedCourseId={selectedCourseId}
@@ -192,7 +248,7 @@ export default function App() {
             onGoToMatches={handleGoToMatches}
           />
         )}
-        {tab === 'chat' && <ChatPage currentUser={currentUser} />}
+        {tab === "chat" && <ChatPage currentUser={currentUser} />}
       </main>
 
       <ProfileModal
