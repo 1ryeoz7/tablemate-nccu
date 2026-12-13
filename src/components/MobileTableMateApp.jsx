@@ -1,11 +1,11 @@
 ﻿import React, { useMemo, useState } from "react";
 
 const DAYS = [
-  { key: 1, label: "週一" },
-  { key: 2, label: "週二" },
-  { key: 3, label: "週三" },
-  { key: 4, label: "週四" },
-  { key: 5, label: "週五" },
+  { key: 1, label: "週一", code: "MON" },
+  { key: 2, label: "週二", code: "TUE" },
+  { key: 3, label: "週三", code: "WED" },
+  { key: 4, label: "週四", code: "THU" },
+  { key: 5, label: "週五", code: "FRI" },
 ];
 
 const HOURS = Array.from({ length: 14 }, (_, i) => i + 8); // 08:00 ~ 21:00
@@ -17,6 +17,10 @@ function parseHourFloat(timeStr) {
   return Number(h) + Number(m) / 60;
 }
 
+function getDayLabel(dayNum) {
+  return DAYS.find((d) => d.key === Number(dayNum))?.label || `週${dayNum}`;
+}
+
 export default function MobileTableMateApp({
   courses = [],
   availableCourses = [],
@@ -26,10 +30,29 @@ export default function MobileTableMateApp({
   onToggleLike,
   onCreateAnonymousPost,
   onAddCourseToSchedule,
+  onCreateCustomCourse,
+  onSearchCourses,
 }) {
   const [mainTab, setMainTab] = useState("schedule"); // "schedule" | "threads"
   const [selectedDay, setSelectedDay] = useState(1);
   const [showAddDrawer, setShowAddDrawer] = useState(false);
+
+  // 搜尋與確認狀態
+  const [searchQuery, setSearchQuery] = useState("");
+  const [remoteResults, setRemoteResults] = useState(null);
+  const [searching, setSearching] = useState(false);
+  const [pendingConfirmCourse, setPendingConfirmCourse] = useState(null);
+  const [enrollFeedback, setEnrollFeedback] = useState(null);
+
+  // 查無此課時的隨需建課表單
+  const [showCreateForm, setShowCreateForm] = useState(false);
+  const [customCode, setCustomCode] = useState("");
+  const [customName, setCustomName] = useState("");
+  const [customInstructor, setCustomInstructor] = useState("");
+  const [customDay, setCustomDay] = useState(1);
+  const [customStart, setCustomStart] = useState("09:00");
+  const [customEnd, setCustomEnd] = useState("11:00");
+  const [customLocation, setCustomLocation] = useState("");
 
   const [sheetCourse, setSheetCourse] = useState(null);
   const [sheetTab, setSheetTab] = useState("discussion"); // "discussion" | "members"
@@ -55,6 +78,117 @@ export default function MobileTableMateApp({
         };
       });
   }, [courses, selectedDay]);
+
+  // 課程編號優先排序，其次比對課名、老師、時間、地點
+  const matchedCourses = useMemo(() => {
+    const sourceList = remoteResults !== null ? remoteResults : availableCourses;
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return sourceList;
+
+    const scored = sourceList
+      .map((c) => {
+        const code = String(c.course_code || "").toLowerCase();
+        const name = String(c.name || "").toLowerCase();
+        const instructor = String(c.instructor || "").toLowerCase();
+        const timeText = `${getDayLabel(c.day_of_week)} ${c.start_time || ""}-${c.end_time || ""} ${c.location || ""}`.toLowerCase();
+
+        let score = 0;
+        if (code && code === q) score = 100;
+        else if (code && code.startsWith(q)) score = 85;
+        else if (code && code.includes(q)) score = 70;
+        else if (name.includes(q)) score = 50;
+        else if (instructor.includes(q)) score = 40;
+        else if (timeText.includes(q)) score = 30;
+
+        return { course: c, score };
+      })
+      .filter((item) => item.score > 0)
+      .sort((a, b) => b.score - a.score);
+
+    return scored.map((item) => item.course);
+  }, [availableCourses, remoteResults, searchQuery]);
+
+  const handleSearchChange = async (value) => {
+    setSearchQuery(value);
+    setEnrollFeedback(null);
+    if (!onSearchCourses) return;
+
+    const trimmed = value.trim();
+    if (!trimmed) {
+      setRemoteResults(null);
+      return;
+    }
+
+    setSearching(true);
+    try {
+      const list = await onSearchCourses(trimmed);
+      if (Array.isArray(list)) {
+        setRemoteResults(list);
+      }
+    } finally {
+      setSearching(false);
+    }
+  };
+
+  const handleConfirmEnroll = async () => {
+    if (!pendingConfirmCourse) return;
+    setEnrollFeedback(null);
+
+    const handler = pendingConfirmCourse._isNewCustom
+      ? onCreateCustomCourse || onAddCourseToSchedule
+      : onAddCourseToSchedule;
+
+    const res = await handler?.(pendingConfirmCourse);
+    if (res && res.ok === false) {
+      setEnrollFeedback({ type: "error", text: res.error || "加入課程失敗" });
+      return;
+    }
+
+    setSelectedDay(Number(pendingConfirmCourse.day_of_week || 1));
+    setEnrollFeedback({
+      type: "success",
+      text: `已加入「${pendingConfirmCourse.name}」至${getDayLabel(pendingConfirmCourse.day_of_week)}課表`,
+    });
+    setPendingConfirmCourse(null);
+    setShowCreateForm(false);
+  };
+
+  const handleOpenCreateWithQuery = () => {
+    const q = searchQuery.trim();
+    const looksLikeCode = /^[0-9A-Za-z-]+$/.test(q);
+    setCustomCode(looksLikeCode ? q : "");
+    setCustomName(looksLikeCode ? "" : q);
+    setCustomInstructor("");
+    setCustomLocation("");
+    setEnrollFeedback(null);
+    setShowCreateForm(true);
+  };
+
+  const handlePrepareCustomConfirm = (e) => {
+    e.preventDefault();
+    setEnrollFeedback(null);
+    const trimmedName = customName.trim();
+    if (!trimmedName) {
+      setEnrollFeedback({ type: "error", text: "請輸入課程名稱" });
+      return;
+    }
+    if (parseHourFloat(customEnd) <= parseHourFloat(customStart)) {
+      setEnrollFeedback({ type: "error", text: "結束時間必須晚於開始時間" });
+      return;
+    }
+
+    setPendingConfirmCourse({
+      id: `custom-${Date.now()}`,
+      course_code: customCode.trim() || `CUSTOM-${String(Date.now()).slice(-4)}`,
+      name: trimmedName,
+      instructor: customInstructor.trim() || "未填寫教師",
+      day_of_week: Number(customDay),
+      start_time: customStart,
+      end_time: customEnd,
+      location: customLocation.trim() || "教室未填",
+      _isNewCustom: true,
+    });
+  };
 
   const openCourseSheet = (course, defaultTab = "discussion") => {
     setSheetCourse(course);
@@ -95,7 +229,11 @@ export default function MobileTableMateApp({
               </div>
               <button
                 type="button"
-                onClick={() => setShowAddDrawer((v) => !v)}
+                onClick={() => {
+                  setShowAddDrawer((v) => !v);
+                  setPendingConfirmCourse(null);
+                  setEnrollFeedback(null);
+                }}
                 className="rounded-full bg-slate-900 px-3.5 py-1.5 text-xs font-semibold text-white active:scale-95"
               >
                 {showAddDrawer ? "完成" : "+ 加課"}
@@ -124,27 +262,230 @@ export default function MobileTableMateApp({
           </header>
 
           {showAddDrawer && (
-            <div className="border-b border-indigo-100 bg-indigo-50/70 p-3">
-              <div className="mb-2 text-xs font-semibold text-indigo-950">
-                加入課程（依時長自動填滿對應小時格）
+            <div className="space-y-3 border-b border-indigo-100 bg-indigo-50/70 p-3">
+              {/* 1. 課程編號（優先）／課名・時間・老師搜尋框 */}
+              <div>
+                <div className="mb-1.5 flex items-center justify-between">
+                  <span className="text-xs font-bold text-indigo-950">
+                    搜尋課程（課程編號優先）
+                  </span>
+                  {searching && (
+                    <span className="text-[11px] text-indigo-600">搜尋中...</span>
+                  )}
+                </div>
+                <div className="relative">
+                  <input
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => handleSearchChange(e.target.value)}
+                    placeholder="輸入課程編號（如 306012001）或課名 / 老師 / 時間"
+                    className="w-full rounded-xl border border-indigo-200 bg-white px-3 py-2 pr-14 text-xs focus:border-indigo-600 focus:outline-none"
+                  />
+                  {searchQuery && (
+                    <button
+                      type="button"
+                      onClick={() => handleSearchChange("")}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-md bg-slate-100 px-2 py-0.5 text-[11px] text-slate-600"
+                    >
+                      清除
+                    </button>
+                  )}
+                </div>
               </div>
-              <div className="space-y-2">
-                {availableCourses.map((ac) => (
-                  <button
-                    key={ac.id}
-                    type="button"
-                    onClick={() => onAddCourseToSchedule?.(ac)}
-                    className="flex w-full items-center justify-between rounded-xl border border-indigo-200 bg-white px-3 py-2.5 text-left active:bg-indigo-50"
-                  >
+
+              {/* 2. 預覽確認卡片（點選課程或送出新課程後顯示） */}
+              {pendingConfirmCourse && (
+                <div className="rounded-2xl border-2 border-indigo-600 bg-white p-3.5 shadow-sm">
+                  <div className="flex items-center justify-between">
+                    <span className="rounded-md bg-indigo-100 px-2 py-0.5 text-[10px] font-bold text-indigo-800">
+                      確認加入課程資訊
+                    </span>
+                    {pendingConfirmCourse.course_code && (
+                      <span className="font-mono text-[11px] font-semibold text-slate-500">
+                        #{pendingConfirmCourse.course_code}
+                      </span>
+                    )}
+                  </div>
+                  <div className="mt-1.5 text-sm font-bold text-slate-900">
+                    {pendingConfirmCourse.name}
+                  </div>
+                  <div className="mt-1 space-y-0.5 text-xs text-slate-600">
+                    <div>授課老師：{pendingConfirmCourse.instructor || "未填寫"}</div>
                     <div>
-                      <div className="text-xs font-bold text-slate-900">{ac.name}</div>
-                      <div className="text-[11px] text-slate-500">
-                        週{ac.day_of_week} · {ac.start_time} - {ac.end_time}
-                      </div>
+                      上課時間：{getDayLabel(pendingConfirmCourse.day_of_week)}{" "}
+                      {pendingConfirmCourse.start_time} - {pendingConfirmCourse.end_time}
                     </div>
-                    <span className="text-xs font-semibold text-indigo-600">+ 加入</span>
-                  </button>
-                ))}
+                    {pendingConfirmCourse.location && (
+                      <div>地點備註：{pendingConfirmCourse.location}</div>
+                    )}
+                  </div>
+                  <div className="mt-3 grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setPendingConfirmCourse(null)}
+                      className="rounded-xl bg-slate-100 py-2 text-xs font-semibold text-slate-700"
+                    >
+                      取消
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleConfirmEnroll}
+                      className="rounded-xl bg-indigo-600 py-2 text-xs font-semibold text-white active:bg-indigo-700"
+                    >
+                      確認加入課表
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {enrollFeedback && (
+                <div
+                  className={`rounded-xl px-3 py-2 text-xs font-medium ${
+                    enrollFeedback.type === "error"
+                      ? "bg-rose-100 text-rose-800"
+                      : "bg-emerald-100 text-emerald-800"
+                  }`}
+                >
+                  {enrollFeedback.text}
+                </div>
+              )}
+
+              {/* 3. 搜尋結果清單 */}
+              <div className="space-y-2 max-h-56 overflow-y-auto">
+                {matchedCourses.map((ac) => {
+                  const alreadyAdded = courses.some((c) => c.id === ac.id);
+                  return (
+                    <button
+                      key={ac.id}
+                      type="button"
+                      disabled={alreadyAdded}
+                      onClick={() => {
+                        setPendingConfirmCourse(ac);
+                        setEnrollFeedback(null);
+                      }}
+                      className={`flex w-full items-center justify-between rounded-xl border px-3 py-2.5 text-left transition ${
+                        alreadyAdded
+                          ? "border-slate-200 bg-slate-100/80 opacity-65"
+                          : "border-indigo-200 bg-white active:bg-indigo-50"
+                      }`}
+                    >
+                      <div className="min-w-0 pr-2">
+                        <div className="flex items-center gap-1.5">
+                          {ac.course_code && (
+                            <span className="shrink-0 rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-700">
+                              {ac.course_code}
+                            </span>
+                          )}
+                          <span className="truncate text-xs font-bold text-slate-900">
+                            {ac.name}
+                          </span>
+                        </div>
+                        <div className="mt-0.5 text-[11px] text-slate-500">
+                          {ac.instructor ? `${ac.instructor} · ` : ""}
+                          {getDayLabel(ac.day_of_week)} {ac.start_time} - {ac.end_time}
+                        </div>
+                      </div>
+                      <span className="shrink-0 text-xs font-semibold text-indigo-600">
+                        {alreadyAdded ? "已加入" : "選擇確認 ›"}
+                      </span>
+                    </button>
+                  );
+                })}
+
+                {matchedCourses.length === 0 && (
+                  <div className="rounded-xl border border-dashed border-indigo-200 bg-white/80 p-3 text-center">
+                    <p className="text-xs text-slate-500">
+                      找不到符合「{searchQuery}」的現有課程
+                    </p>
+                    <button
+                      type="button"
+                      onClick={handleOpenCreateWithQuery}
+                      className="mt-2 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white"
+                    >
+                      + 以此資訊建立新課程
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {/* 4. 隨需建立新課程（展開後填寫並進入確認卡片） */}
+              <div className="pt-1">
+                <button
+                  type="button"
+                  onClick={() => setShowCreateForm((v) => !v)}
+                  className="text-[11px] font-semibold text-indigo-700 underline"
+                >
+                  {showCreateForm ? "收起自訂新課程表單" : "查不到課程？點此自訂建立並確認加入"}
+                </button>
+
+                {showCreateForm && (
+                  <form
+                    onSubmit={handlePrepareCustomConfirm}
+                    className="mt-2 space-y-2 rounded-2xl border border-indigo-200 bg-white p-3"
+                  >
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <input
+                        type="text"
+                        value={customCode}
+                        onChange={(e) => setCustomCode(e.target.value)}
+                        placeholder="課程編號（選填）"
+                        className="rounded-xl border border-slate-300 px-2.5 py-1.5 text-xs focus:border-indigo-600 focus:outline-none"
+                      />
+                      <input
+                        type="text"
+                        value={customInstructor}
+                        onChange={(e) => setCustomInstructor(e.target.value)}
+                        placeholder="授課老師（選填）"
+                        className="rounded-xl border border-slate-300 px-2.5 py-1.5 text-xs focus:border-indigo-600 focus:outline-none"
+                      />
+                    </div>
+                    <input
+                      type="text"
+                      value={customName}
+                      onChange={(e) => setCustomName(e.target.value)}
+                      placeholder="課程名稱（必填，例如：微積分甲）"
+                      className="w-full rounded-xl border border-slate-300 px-3 py-1.5 text-xs focus:border-indigo-600 focus:outline-none"
+                    />
+                    <div className="grid grid-cols-3 gap-1.5">
+                      <select
+                        value={customDay}
+                        onChange={(e) => setCustomDay(Number(e.target.value))}
+                        className="rounded-xl border border-slate-300 px-2 py-1.5 text-xs"
+                      >
+                        {DAYS.map((d) => (
+                          <option key={d.key} value={d.key}>
+                            {d.label}
+                          </option>
+                        ))}
+                      </select>
+                      <input
+                        type="time"
+                        value={customStart}
+                        onChange={(e) => setCustomStart(e.target.value)}
+                        className="rounded-xl border border-slate-300 px-2 py-1.5 text-xs"
+                      />
+                      <input
+                        type="time"
+                        value={customEnd}
+                        onChange={(e) => setCustomEnd(e.target.value)}
+                        className="rounded-xl border border-slate-300 px-2 py-1.5 text-xs"
+                      />
+                    </div>
+                    <input
+                      type="text"
+                      value={customLocation}
+                      onChange={(e) => setCustomLocation(e.target.value)}
+                      placeholder="教室或備註（選填）"
+                      className="w-full rounded-xl border border-slate-300 px-3 py-1.5 text-xs focus:border-indigo-600 focus:outline-none"
+                    />
+                    <button
+                      type="submit"
+                      className="w-full rounded-xl bg-slate-900 py-2 text-xs font-semibold text-white"
+                    >
+                      下一步：預覽確認課程資訊
+                    </button>
+                  </form>
+                )}
               </div>
             </div>
           )}
@@ -182,10 +523,12 @@ export default function MobileTableMateApp({
                 >
                   <div>
                     <div className="line-clamp-1 text-sm font-bold text-indigo-950">
+                      {course.course_code ? `${course.course_code} ` : ""}
                       {course.name}
                     </div>
                     <div className="text-[11px] font-medium text-indigo-700">
                       {course.timeLabel}
+                      {course.instructor ? ` · ${course.instructor}` : ""}
                     </div>
                   </div>
                   <div className="flex items-center justify-between text-[11px] text-indigo-600">
