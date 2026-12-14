@@ -19,6 +19,33 @@ export function getAvatarColor(name = "") {
   return AVATAR_COLORS[Math.abs(hash) % AVATAR_COLORS.length];
 }
 
+export function resolveRelationStatus(
+  peer,
+  { isMatched = false, isPending = false } = {}
+) {
+  if (
+    isMatched ||
+    peer?.is_matched ||
+    peer?.match_status === "matched" ||
+    peer?.matchStatus === "matched" ||
+    peer?.status === "matched"
+  ) {
+    return "matched";
+  }
+
+  if (
+    isPending ||
+    peer?.is_pending ||
+    peer?.match_status === "pending" ||
+    peer?.matchStatus === "pending" ||
+    peer?.status === "pending"
+  ) {
+    return "pending";
+  }
+
+  return "none";
+}
+
 export function CompactMemberCard({ peer, onClick }) {
   if (!peer) return null;
   const displayName = peer.nickname || peer.name || "同課同學";
