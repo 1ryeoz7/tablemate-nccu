@@ -1,4 +1,4 @@
-﻿import React, { useState, useEffect, useCallback } from 'react';
+﻿import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
   Check,
   X,
@@ -10,12 +10,22 @@ import {
   UserCheck,
   Inbox,
   ShieldAlert,
+  Send,
+  MessageCircle,
 } from 'lucide-react';
 import { track2Repo } from '../lib/track2Repo';
 import { useAuth } from '../context/AuthContext';
-import { getAvatarColor } from '../components/MemberDetailModal';
+import { maskSensitiveText } from '../lib/demoStore';
+import { detectCrisisAlert } from '../lib/safetyService';
+import SafetyAlertBanner from '../components/SafetyAlertBanner';
+import MemberDetailModal, { getAvatarColor } from '../components/MemberDetailModal';
 
-export default function ChatPage({ currentUser }) {
+export default function ChatPage({
+  currentUser,
+  createdChats = [],
+  activeChatId = null,
+  onClearActiveChat,
+}) {
   const { db } = useAuth();
   const [section, setSection] = useState('unlocked');
   const [data, setData] = useState({
@@ -29,6 +39,10 @@ export default function ChatPage({ currentUser }) {
   const [copiedKey, setCopiedKey] = useState('');
   const [muteModalPeer, setMuteModalPeer] = useState(null);
   const [memoInput, setMemoInput] = useState('');
+  const [viewingPeer, setViewingPeer] = useState(null);
+
+  const [draftByMatch, setDraftByMatch] = useState({});
+  const [messagesByMatch, setMessagesByMatch] = useState({});
 
   const fetchData = useCallback(async () => {
     try {
@@ -46,10 +60,28 @@ export default function ChatPage({ currentUser }) {
     fetchData();
   }, [fetchData, db]);
 
+  useEffect(() => {
+    if (activeChatId) {
+      setSection('unlocked');
+    }
+  }, [activeChatId]);
+
   const { pendingInvites, mutedInvites, unlockedMatches, myMutes } = data;
 
+  const mergedUnlockedMatches = useMemo(() => {
+    const map = new Map();
+    [...createdChats, ...unlockedMatches].forEach((item) => {
+      const peerId = item?.peer?.user_id || item?.match_id;
+      if (!peerId) return;
+      if (!map.has(peerId)) {
+        map.set(peerId, item);
+      }
+    });
+    return Array.from(map.values());
+  }, [createdChats, unlockedMatches]);
+
   const effectiveSection =
-    section === 'unlocked' && unlockedMatches.length === 0 && pendingInvites.length > 0
+    section === 'unlocked' && mergedUnlockedMatches.length === 0 && pendingInvites.length > 0
       ? 'pending'
       : section;
 
@@ -84,6 +116,24 @@ export default function ChatPage({ currentUser }) {
     fetchData();
   };
 
+  const handleSendQuickMessage = (matchId) => {
+    const raw = (draftByMatch[matchId] || '').trim();
+    if (!raw) return;
+    const crisisAlert = detectCrisisAlert(raw);
+    const masked = maskSensitiveText(raw);
+    const time = new Date().toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit' });
+
+    setMessagesByMatch((prev) => ({
+      ...prev,
+      [matchId]: [
+        ...(prev[matchId] || []),
+        { id: `qm_${Date.now()}`, sender: currentUser.nickname, text: masked, time, crisisAlert },
+      ],
+    }));
+    setDraftByMatch((prev) => ({ ...prev, [matchId]: '' }));
+    if (activeChatId === matchId) onClearActiveChat?.();
+  };
+
   const handleCopy = async (key, text) => {
     if (!text) return;
     try {
@@ -100,10 +150,12 @@ export default function ChatPage({ currentUser }) {
   if (loading) {
     return (
       <div className="bg-white border border-stone-200 rounded-2xl p-8 text-center text-sm text-slate-400">
-        載入配對與聯絡解鎖資料中...
+        載入配對與聊天室資料中...
       </div>
     );
   }
+
+  const memoCrisisAlert = detectCrisisAlert(memoInput);
 
   return (
     <div className="space-y-4">
@@ -116,12 +168,11 @@ export default function ChatPage({ currentUser }) {
         </div>
       )}
 
-      {/* 頁首與三段式切換列 */}
       <div className="bg-white border border-stone-200 rounded-2xl p-3 space-y-3">
         <div className="px-1">
-          <h2 className="text-sm sm:text-base font-semibold text-slate-900">配對與聯絡解鎖</h2>
+          <h2 className="text-sm sm:text-base font-semibold text-slate-900">配對與聊天室</h2>
           <p className="text-[11px] text-slate-500 mt-0.5">
-            雙方同意後解鎖 LINE / IG 帳號，無站內私聊壓力
+            配對成功後自動建立聊天室，點擊頭像可查看個人資料
           </p>
         </div>
 
@@ -154,7 +205,7 @@ export default function ChatPage({ currentUser }) {
             }`}
           >
             <UserCheck className="w-3.5 h-3.5" />
-            <span>已解鎖 ({unlockedMatches.length})</span>
+            <span>聊天室 ({mergedUnlockedMatches.length})</span>
           </button>
 
           <button
@@ -179,7 +230,7 @@ export default function ChatPage({ currentUser }) {
             <div className="bg-white border border-stone-200 rounded-2xl p-8 text-center text-xs text-slate-400">
               目前沒有待確認的邀請。
               <br />
-              可至「匿名討論串」或「同課認識」主動發起邀請！
+              可至「匿名討論串」或「課堂資訊卡」主動發起認識邀請！
             </div>
           ) : (
             pendingInvites.map((inv) => {
@@ -213,8 +264,8 @@ export default function ChatPage({ currentUser }) {
                       </div>
                       <p className="text-xs text-slate-500 mt-1 leading-relaxed">
                         {isCardLike && sender
-                          ? `${sender.department} · 對你送出了認識好感，同意即可互換 LINE / IG。`
-                          : '同意後將同時揭露雙方實名卡片與 LINE / IG；略過不會通知對方。'}
+                          ? `${sender.department} · 對你送出了認識好感，同意即可建立聊天室並互換 LINE / IG。`
+                          : '同意後將建立聊天室並揭露雙方實名卡片；略過不會通知對方。'}
                       </p>
                     </div>
                   </div>
@@ -232,7 +283,7 @@ export default function ChatPage({ currentUser }) {
                       onClick={() => handleRespond(inv.match_id, true)}
                       className="py-2 text-xs font-semibold bg-slate-800 text-white rounded-xl hover:bg-slate-700 flex items-center justify-center gap-1"
                     >
-                      <Check className="w-3.5 h-3.5" /> 同意並解鎖
+                      <Check className="w-3.5 h-3.5" /> 同意並建立聊天室
                     </button>
                   </div>
                 </div>
@@ -242,37 +293,50 @@ export default function ChatPage({ currentUser }) {
         </div>
       )}
 
-      {/* 區塊 B：已解鎖實名與 LINE / IG 聯絡卡 */}
+      {/* 區塊 B：已配對聊天室 */}
       {effectiveSection === 'unlocked' && (
         <div className="space-y-3">
-          {unlockedMatches.length === 0 ? (
+          {mergedUnlockedMatches.length === 0 ? (
             <div className="bg-white border border-stone-200 rounded-2xl p-8 text-center text-xs text-slate-400">
-              尚未有已解鎖的同課夥伴。
+              尚未有已建立的聊天室。
               <br />
-              當雙方互讚或同意雙盲邀請後，彼此的 LINE 與 IG 將會顯示於此！
+              當雙方配對成功後，系統會自動在此為你們建立聊天室！
             </div>
           ) : (
-            unlockedMatches.map((m) => {
+            mergedUnlockedMatches.map((m) => {
               const peer = m.peer;
               const lineKey = `${m.match_id}_line`;
               const igKey = `${m.match_id}_ig`;
+              const draft = draftByMatch[m.match_id] || '';
+              const liveDraftAlert = detectCrisisAlert(draft);
+              const msgList = messagesByMatch[m.match_id] || [];
+              const isHighlighted = activeChatId === m.match_id;
 
               return (
                 <div
                   key={m.match_id}
-                  className="bg-white border border-stone-200 rounded-2xl p-4 space-y-3.5"
+                  className={`bg-white rounded-2xl p-4 space-y-3.5 border transition ${
+                    isHighlighted
+                      ? 'border-emerald-400 ring-2 ring-emerald-100'
+                      : 'border-stone-200'
+                  }`}
                 >
                   <div className="flex items-start justify-between gap-2">
-                    <div className="flex items-center gap-3 min-w-0">
+                    {/* 點擊頭像 → 螢幕中央彈出個人資料卡（顯示「已認識」） */}
+                    <button
+                      type="button"
+                      onClick={() => setViewingPeer(peer)}
+                      className="flex items-center gap-3 min-w-0 text-left group"
+                    >
                       {peer.avatar_url ? (
                         <img
                           src={peer.avatar_url}
                           alt={peer.nickname}
-                          className="w-12 h-12 rounded-xl object-cover shrink-0 border border-stone-200"
+                          className="w-12 h-12 rounded-xl object-cover shrink-0 border border-stone-200 group-hover:ring-2 group-hover:ring-slate-300 transition"
                         />
                       ) : (
                         <div
-                          className={`w-12 h-12 rounded-xl flex items-center justify-center font-semibold text-base shrink-0 ${getAvatarColor(
+                          className={`w-12 h-12 rounded-xl flex items-center justify-center font-semibold text-base shrink-0 group-hover:ring-2 group-hover:ring-slate-300 transition ${getAvatarColor(
                             peer.nickname
                           )}`}
                         >
@@ -285,7 +349,7 @@ export default function ChatPage({ currentUser }) {
                         </div>
                         <div className="text-xs text-slate-400 truncate">{peer.department}</div>
                       </div>
-                    </div>
+                    </button>
 
                     <button
                       type="button"
@@ -296,13 +360,58 @@ export default function ChatPage({ currentUser }) {
                     </button>
                   </div>
 
-                  {peer.bio && (
-                    <p className="text-xs text-slate-600 bg-stone-50 rounded-xl p-2.5 leading-relaxed">
-                      {peer.bio}
-                    </p>
-                  )}
+                  <div className="rounded-2xl border border-stone-200 bg-stone-50/70 p-3 space-y-2.5">
+                    <div className="flex items-center justify-center gap-1.5 rounded-xl bg-emerald-50 border border-emerald-200/80 py-2 px-3 text-xs font-medium text-emerald-800">
+                      <MessageCircle className="w-3.5 h-3.5 shrink-0" />
+                      <span>{m.systemNotice || '你們現在可以開始聊天了'}</span>
+                    </div>
 
-                  <div className="grid sm:grid-cols-2 gap-2">
+                    {msgList.length > 0 && (
+                      <div className="space-y-2 max-h-44 overflow-y-auto pr-0.5">
+                        {msgList.map((msg) => (
+                          <div key={msg.id} className="space-y-1.5">
+                            <div className="bg-slate-800 text-white rounded-xl px-3 py-2 text-xs">
+                              <div className="flex items-center justify-between gap-2 text-[10px] text-slate-300 mb-0.5">
+                                <span>{msg.sender}</span>
+                                <span>{msg.time}</span>
+                              </div>
+                              <div>{msg.text}</div>
+                            </div>
+                            {msg.crisisAlert && <SafetyAlertBanner alert={msg.crisisAlert} />}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    <SafetyAlertBanner alert={liveDraftAlert} />
+
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        value={draft}
+                        onChange={(e) =>
+                          setDraftByMatch((prev) => ({ ...prev, [m.match_id]: e.target.value }))
+                        }
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            handleSendQuickMessage(m.match_id);
+                          }
+                        }}
+                        placeholder="輸入訊息打個招呼..."
+                        className="flex-1 bg-white px-3 py-2 text-xs border border-stone-300 rounded-xl focus:outline-none focus:border-slate-700"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => handleSendQuickMessage(m.match_id)}
+                        className="p-2 bg-slate-800 text-white rounded-xl hover:bg-slate-700 shrink-0"
+                        title="送出訊息"
+                      >
+                        <Send className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-2">
                     <div className="p-2.5 rounded-xl border border-emerald-200 bg-emerald-50/60 flex items-center justify-between gap-2">
                       <div className="min-w-0">
                         <div className="text-[10px] font-semibold text-emerald-700">LINE ID</div>
@@ -358,7 +467,7 @@ export default function ChatPage({ currentUser }) {
         </div>
       )}
 
-      {/* 區塊 C：靜音折疊資料夾與私有社交備忘錄 */}
+      {/* 區塊 C：靜音折疊資料夾 */}
       {effectiveSection === 'muted' && (
         <div className="space-y-4">
           <div className="bg-white border border-stone-200 rounded-2xl p-4 space-y-2.5">
@@ -419,21 +528,20 @@ export default function ChatPage({ currentUser }) {
         </div>
       )}
 
-      {/* 靜音折疊確認彈窗 */}
       {muteModalPeer && (
         <div
           className="fixed inset-0 bg-slate-900/50 flex items-end sm:items-center justify-center p-0 sm:p-4 z-50"
           onClick={() => setMuteModalPeer(null)}
         >
           <div
-            className="bg-white rounded-t-2xl sm:rounded-2xl max-w-sm w-full p-5 space-y-4 shadow-xl"
+            className="bg-white rounded-t-2xl sm:rounded-2xl max-w-sm w-full p-5 space-y-3.5 shadow-xl"
             onClick={(e) => e.stopPropagation()}
           >
             <h3 className="text-sm font-semibold text-slate-900">
               將「{muteModalPeer.nickname}」加入靜音折疊
             </h3>
             <p className="text-xs text-slate-600 leading-relaxed">
-              確認後，對方將從已解鎖清單隱藏，未來對方送出的任何邀請都會自動收入靜音折疊夾、不觸發紅點通知，且不會通知對方。
+              確認後，對方將從聊天室清單隱藏，未來對方送出的任何邀請都會自動收入靜音折疊夾、不觸發紅點通知，且不會通知對方。
             </p>
             <input
               value={memoInput}
@@ -441,6 +549,7 @@ export default function ChatPage({ currentUser }) {
               placeholder="選填私有備忘錄（例：分組聯絡不回，避免誤按讚）"
               className="w-full px-3 py-2 text-xs border border-stone-300 rounded-lg focus:outline-none focus:border-slate-700"
             />
+            <SafetyAlertBanner alert={memoCrisisAlert} />
             <div className="flex justify-end gap-2">
               <button
                 type="button"
@@ -460,6 +569,13 @@ export default function ChatPage({ currentUser }) {
           </div>
         </div>
       )}
+
+      {/* 螢幕中央個人資料卡（聊天室對象皆已認識，底部顯示文字「已認識」） */}
+      <MemberDetailModal
+        peer={viewingPeer}
+        isMatched={true}
+        onClose={() => setViewingPeer(null)}
+      />
     </div>
   );
 }

@@ -17,6 +17,7 @@ globalThis.window = {
 };
 
 const store = await import('../src/lib/demoStore.js');
+const safety = await import('../src/lib/safetyService.js');
 
 let passed = 0;
 function test(name, fn) {
@@ -102,4 +103,16 @@ test('9. 同意邀請解鎖：respondInvite(true) 後狀態轉為 matched 且解
   assert.equal(updated.is_muted, false);
 });
 
-console.log(`\n全部 ${passed} 項 TableMate 業務邏輯測試皆通過！`);
+test('10. 危機關鍵詞分類檢測：精準識別 SELF_HARM / ABUSE / BULLYING 並忽略一般對話', () => {
+  assert.equal(safety.detectCrisisAlert('期中專案好累但明天一起加油'), null);
+  assert.equal(safety.detectCrisisAlert('最近活著好累想消失')?.category, 'SELF_HARM');
+  assert.equal(safety.detectCrisisAlert('在外面被威脅不敢回家')?.category, 'ABUSE');
+  assert.equal(safety.detectCrisisAlert('分組一直被排擠孤立我')?.category, 'BULLYING');
+});
+
+test('11. 危機關鍵詞優先序：同時命中多類時優先回傳最高風險分類（SELF_HARM > ABUSE > BULLYING）', () => {
+  const res = safety.detectCrisisAlert('在組內被排擠到活不下去');
+  assert.equal(res?.category, 'SELF_HARM');
+});
+
+console.log(`\n全部 ${passed} 項 TableMate 業務邏輯與安全檢測測試皆通過！`);

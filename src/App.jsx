@@ -1,18 +1,37 @@
-﻿import React, { useState, useEffect } from "react";
-import { Shield, BookOpen, MessageSquare, Heart, Users, LogOut, Pencil } from "lucide-react";
+﻿import React, { useState, useEffect, useRef } from "react";
+import {
+  Shield,
+  BookOpen,
+  MessageSquare,
+  Heart,
+  Users,
+  LogOut,
+  Pencil,
+  ChevronUp,
+  ChevronDown,
+  X,
+  Sparkles,
+} from "lucide-react";
 import { useAuth } from "./context/AuthContext";
 import { track1Repo } from "./lib/track1Repo";
 import { supabase } from "./lib/supabaseClient";
 import PhoneFrame from "./components/PhoneFrame";
 import ProfileModal from "./components/ProfileModal";
-import { getAvatarColor } from "./components/MemberDetailModal";
+import MemberDetailModal, {
+  getAvatarColor,
+  resolveRelationStatus,
+} from "./components/MemberDetailModal";
 import MobileTableMateApp from "./components/MobileTableMateApp";
 import LoginPage from "./pages/LoginPage";
+import ThreadPage from "./pages/ThreadPage";
 import CardMatchPage from "./pages/CardMatchPage";
 import ChatPage from "./pages/ChatPage";
 
 const DAY_CODE_TO_NUM = { MON: 1, TUE: 2, WED: 3, THU: 4, FRI: 5 };
 const DAY_NUM_TO_CODE = { 1: "MON", 2: "TUE", 3: "WED", 4: "THU", 5: "FRI" };
+const DAY_NUM_TO_LABEL = { 1: "週一", 2: "週二", 3: "週三", 4: "週四", 5: "週五" };
+const CREATED_CHATS_KEY = "tablemate_created_chats_v1";
+const SENT_REQUESTS_KEY = "tablemate_sent_requests_v1";
 
 const DEMO_COURSES = [
   {
@@ -60,27 +79,39 @@ const DEMO_COURSES = [
 const DEMO_MEMBERS = {
   "c-101": [
     {
+      user_id: "demo-1",
       id: "demo-1",
+      nickname: "林姿妤",
       name: "林姿妤",
       department: "資管三",
       tags: ["想找期末組員", "前端/UI"],
       bio: "喜歡把複雜流程拆成簡單畫面，期中期末都會提前對進度。",
+      line_id: "ziyu_lin03",
+      ig_account: "@ziyu.design",
     },
     {
+      user_id: "demo-2",
       id: "demo-2",
+      nickname: "張哲瑋",
       name: "張哲瑋",
       department: "金融二",
       tags: ["資料整理", "簡報排版"],
       bio: "負責彙整訪談與流程圖，歡迎一起討論專案方向。",
+      line_id: "weichang_fin",
+      ig_account: "@wei.notes",
     },
   ],
   "c-102": [
     {
+      user_id: "demo-3",
       id: "demo-3",
+      nickname: "黃柏翰",
       name: "黃柏翰",
       department: "資管二",
       tags: ["演算法刷題", "除錯小幫手"],
       bio: "習慣先把邊界條件想清楚再寫程式，歡迎一起討論。",
+      line_id: "bohan_cs",
+      ig_account: "@bohan.dev",
     },
   ],
 };
@@ -92,7 +123,7 @@ function mapDbCourseToUi(row) {
   let endTime = "11:00";
 
   if (slots.length > 0) {
-    const [dayCode, periodStr] = String(slots[0]).split("_");
+    const [dayCode] = String(slots[0]).split("_");
     dayNum = DAY_CODE_TO_NUM[dayCode] || 1;
     const periods = slots
       .map((s) => Number(String(s).split("_")[1]))
@@ -108,15 +139,33 @@ function mapDbCourseToUi(row) {
 
   return {
     id: row.course_id || row.id,
+    course_id: row.course_id || row.id,
     course_code: row.course_code || "",
     name: row.course_name || row.name || "未命名課程",
+    course_name: row.course_name || row.name || "未命名課程",
     instructor: row.professor || row.instructor || "",
+    professor: row.professor || row.instructor || "",
     day_of_week: dayNum,
     start_time: startTime,
     end_time: endTime,
-    location: `${row.semester || "115-1"}${slots.length ? ` · ${slots.join(", ")}` : ""}`,
+    location: row.location || `${row.semester || "115-1"}${slots.length ? ` · ${slots.join(", ")}` : ""}`,
     time_slots: slots,
   };
+}
+
+function normalizeCourseForSheet(course) {
+  if (!course) return null;
+  if (course.start_time && course.end_time) {
+    return {
+      ...course,
+      id: course.id || course.course_id,
+      course_id: course.course_id || course.id,
+      name: course.name || course.course_name || "未命名課程",
+      course_name: course.course_name || course.name || "未命名課程",
+      instructor: course.instructor || course.professor || "未填寫",
+    };
+  }
+  return mapDbCourseToUi(course);
 }
 
 function buildTimeSlotsFromUi(dayNum, startTime, endTime) {
@@ -128,6 +177,23 @@ function buildTimeSlotsFromUi(dayNum, startTime, endTime) {
     slots.push(`${code}_${Math.max(1, h - 7)}`);
   }
   return slots;
+}
+
+function loadJsonStorage(key, fallback) {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? JSON.parse(raw) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function saveJsonStorage(key, value) {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // 忽略儲存限制
+  }
 }
 
 export default function App() {
@@ -145,15 +211,32 @@ export default function App() {
 
   const [tab, setTab] = useState("courses");
   const [selectedCourseId, setSelectedCourseId] = useState(null);
+  const [selectedCourseMeta, setSelectedCourseMeta] = useState(null);
   const [pendingInvitesCount, setPendingInvitesCount] = useState(0);
   const [showProfileModal, setShowProfileModal] = useState(false);
 
   const [availableCourses, setAvailableCourses] = useState(DEMO_COURSES);
   const [myCourses, setMyCourses] = useState([DEMO_COURSES[0]]);
-  const [threadsByCourse, setThreadsByCourse] = useState({});
-  const [likedUserIds, setLikedUserIds] = useState([]);
 
-  // 若已連上 Supabase，載入 courses 總表與目前使用者的修課清單
+  // 全域課堂資訊卡狀態
+  const [infoSheetCourse, setInfoSheetCourse] = useState(null);
+  const [infoSheetMembers, setInfoSheetMembers] = useState([]);
+  const [infoSheetMembersLoading, setInfoSheetMembersLoading] = useState(false);
+  const [membersExpanded, setMembersExpanded] = useState(false);
+  const [selectedSheetMember, setSelectedSheetMember] = useState(null);
+  const [sheetLikeSubmitting, setSheetLikeSubmitting] = useState(false);
+  const [sheetMatchNotice, setSheetMatchNotice] = useState(null);
+  const dragStartYRef = useRef(null);
+
+  // 已傳送申請的對象 ID 與已配對聊天室
+  const [sentRequestIds, setSentRequestIds] = useState(() =>
+    loadJsonStorage(SENT_REQUESTS_KEY, [])
+  );
+  const [createdChats, setCreatedChats] = useState(() =>
+    loadJsonStorage(CREATED_CHATS_KEY, [])
+  );
+  const [activeChatId, setActiveChatId] = useState(null);
+
   useEffect(() => {
     if (!isSupabaseEnabled || !supabase) return;
     let cancelled = false;
@@ -205,24 +288,162 @@ export default function App() {
     };
   }, [currentUser, db, tab]);
 
+  const handleMarkRequestSent = (peerId) => {
+    if (!peerId) return;
+    setSentRequestIds((prev) => {
+      if (prev.includes(peerId)) return prev;
+      const next = [...prev, peerId];
+      saveJsonStorage(SENT_REQUESTS_KEY, next);
+      return next;
+    });
+  };
+
+  const handleOpenCourseInfo = async (rawCourse) => {
+    const normalized = normalizeCourseForSheet(rawCourse);
+    if (!normalized) return;
+
+    setInfoSheetCourse(normalized);
+    setMembersExpanded(false);
+    setSelectedSheetMember(null);
+    setSheetMatchNotice(null);
+    setInfoSheetMembersLoading(true);
+
+    try {
+      const targetId = normalized.course_id || normalized.id;
+      let list = [];
+      if (currentUser?.user_id && targetId) {
+        list = await track1Repo
+          .getSameCourseClassmates(currentUser.user_id, targetId)
+          .catch(() => []);
+      }
+
+      if (!list || list.length === 0) {
+        const fallbackDemo =
+          DEMO_MEMBERS[targetId] ||
+          DEMO_MEMBERS[
+            DEMO_COURSES.find((c) => c.course_code === normalized.course_code)?.id
+          ] ||
+          [];
+        list = fallbackDemo;
+      }
+      setInfoSheetMembers(list);
+    } finally {
+      setInfoSheetMembersLoading(false);
+    }
+  };
+
+  const handleCloseCourseInfo = () => {
+    setInfoSheetCourse(null);
+    setMembersExpanded(false);
+    setSelectedSheetMember(null);
+    setSheetMatchNotice(null);
+  };
+
+  const handleCreateChatForPeer = (peer) => {
+    if (!peer) return null;
+    const peerId = peer.user_id || peer.id;
+    const matchId = `chat_${peerId}`;
+
+    const chatRecord = {
+      match_id: matchId,
+      peer: {
+        user_id: peerId,
+        nickname: peer.nickname || peer.name || "同課夥伴",
+        department: peer.department || "政大同學",
+        bio: peer.bio || "",
+        tags: peer.tags || peer.interest_tags || [],
+        avatar_url: peer.avatar_url || peer.avatar || "",
+        line_id: peer.line_id || "已解鎖，可於聊天室互換",
+        ig_account: peer.ig_account || "已解鎖，可於聊天室互換",
+      },
+      systemNotice: "你們現在可以開始聊天了",
+      created_at: new Date().toISOString(),
+    };
+
+    setCreatedChats((prev) => {
+      const exists = prev.some((c) => c.match_id === matchId || c.peer?.user_id === peerId);
+      const next = exists ? prev : [chatRecord, ...prev];
+      saveJsonStorage(CREATED_CHATS_KEY, next);
+      return next;
+    });
+
+    return matchId;
+  };
+
+  // 按下「互讚認識」：若雙方互讚則配對成功並建立聊天室；否則轉為「已傳送申請」
+  const handleFriendMemberFromSheet = async (memberId, memberObj) => {
+    const member = memberObj || selectedSheetMember;
+    if (!member) return;
+
+    setSheetLikeSubmitting(true);
+    try {
+      let isMutualMatch = false;
+
+      if (currentUser?.user_id && !String(memberId).startsWith("demo-")) {
+        const res = await track1Repo.sendCardLike(currentUser.user_id, memberId);
+        if (res?.ok) {
+          isMutualMatch = Boolean(
+            res.matched ||
+              res.status === "matched" ||
+              String(res.message || "").includes("配對") ||
+              String(res.message || "").includes("解鎖")
+          );
+        }
+      }
+
+      if (isMutualMatch) {
+        const matchId = handleCreateChatForPeer(member);
+        setSheetMatchNotice({
+          matchId,
+          peerName: member.nickname || member.name,
+          text: "你們現在可以開始聊天了",
+        });
+      } else {
+        handleMarkRequestSent(memberId);
+      }
+    } finally {
+      setSheetLikeSubmitting(false);
+    }
+  };
+
+  const handleJumpToCreatedChat = (matchId) => {
+    handleCloseCourseInfo();
+    setActiveChatId(matchId || null);
+    setTab("chat");
+  };
+
   const handleSelectTab = (nextTab) => {
-    if (nextTab === "threads") {
+    if (nextTab === "threads" || nextTab === "cards") {
       setSelectedCourseId(null);
+      setSelectedCourseMeta(null);
     }
     setTab(nextTab);
   };
 
-  const handleGoToMatches = () => {
+  const handleOpenCourseThread = (course) => {
+    const targetId = course?.course_id || course?.id || null;
+    handleCloseCourseInfo();
+    setSelectedCourseId(targetId);
+    setSelectedCourseMeta(course || null);
+    setTab("threads");
+  };
+
+  const handleGoToMatches = (matchId = null) => {
+    if (matchId) setActiveChatId(matchId);
     setTab("chat");
   };
 
   const handleResetDemo = () => {
     resetDemo();
     setSelectedCourseId(null);
+    setSelectedCourseMeta(null);
+    setCreatedChats([]);
+    setSentRequestIds([]);
+    saveJsonStorage(CREATED_CHATS_KEY, []);
+    saveJsonStorage(SENT_REQUESTS_KEY, []);
     setTab("courses");
   };
 
-  // 搜尋雲端 courses 表（優先比對 course_code，其次課名與教授）
   const handleSearchCourses = async (query) => {
     const q = query.trim();
     if (!isSupabaseEnabled || !supabase) {
@@ -240,7 +461,6 @@ export default function App() {
     return data.map(mapDbCourseToUi);
   };
 
-  // 確認加入現有課程（走 Supabase enroll_course_safe RPC 檢查衝堂並寫入）
   const handleAddCourseToSchedule = async (course) => {
     const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
       String(course.id || "")
@@ -262,7 +482,6 @@ export default function App() {
     return { ok: true };
   };
 
-  // 隨需建立新課程並確認加入（走 Supabase create_and_enroll_course_safe RPC）
   const handleCreateCustomCourse = async (newCourse) => {
     if (isSupabaseEnabled && supabase && currentUser?.user_id) {
       const slots = buildTimeSlotsFromUi(
@@ -288,6 +507,7 @@ export default function App() {
       const savedCourse = {
         ...newCourse,
         id: data?.course_id || newCourse.id,
+        course_id: data?.course_id || newCourse.id,
         time_slots: slots,
       };
       setAvailableCourses((prev) =>
@@ -304,22 +524,27 @@ export default function App() {
     return { ok: true };
   };
 
-  const handleToggleLike = (memberId) => {
-    setLikedUserIds((prev) =>
-      prev.includes(memberId) ? prev.filter((id) => id !== memberId) : [...prev, memberId]
-    );
+  const handleSwipeStart = (clientY) => {
+    dragStartYRef.current = clientY;
   };
 
-  const handleCreateAnonymousPost = (courseId, content) => {
-    const newPost = {
-      id: `t-${Date.now()}`,
-      content,
-      created_at: "剛剛",
-    };
-    setThreadsByCourse((prev) => ({
-      ...prev,
-      [courseId]: [newPost, ...(prev[courseId] || [])],
-    }));
+  const handleSwipeEnd = (clientY) => {
+    if (dragStartYRef.current == null) return;
+    const deltaY = dragStartYRef.current - clientY;
+    if (deltaY > 30) {
+      setMembersExpanded(true);
+    } else if (deltaY < -35) {
+      setMembersExpanded(false);
+    }
+    dragStartYRef.current = null;
+  };
+
+  const getMemberStatus = (member) => {
+    if (!member) return "none";
+    const mId = member.user_id || member.id;
+    const isMatched = createdChats.some((c) => c.peer?.user_id === mId);
+    const isPending = sentRequestIds.includes(mId);
+    return resolveRelationStatus(member, { isMatched, isPending });
   };
 
   const navItems = [
@@ -416,30 +641,245 @@ export default function App() {
       </header>
 
       <main className="px-2 py-2">
-        {(tab === "courses" || tab === "threads") && (
+        {tab === "courses" && (
           <MobileTableMateApp
             courses={myCourses}
             availableCourses={availableCourses}
-            membersByCourse={DEMO_MEMBERS}
-            threadsByCourse={threadsByCourse}
-            likedUserIds={likedUserIds}
-            onToggleLike={handleToggleLike}
-            onCreateAnonymousPost={handleCreateAnonymousPost}
             onAddCourseToSchedule={handleAddCourseToSchedule}
             onCreateCustomCourse={handleCreateCustomCourse}
             onSearchCourses={handleSearchCourses}
+            onOpenCourseInfo={handleOpenCourseInfo}
+          />
+        )}
+        {tab === "threads" && (
+          <ThreadPage
+            currentUser={currentUser}
+            selectedCourseId={selectedCourseId}
+            selectedCourseMeta={selectedCourseMeta}
+            onSelectCourse={(id) => {
+              setSelectedCourseId(id);
+              if (!id) setSelectedCourseMeta(null);
+            }}
           />
         )}
         {tab === "cards" && (
           <CardMatchPage
             currentUser={currentUser}
             selectedCourseId={selectedCourseId}
+            createdChats={createdChats}
+            sentRequestIds={sentRequestIds}
+            onMarkRequestSent={handleMarkRequestSent}
             onSelectCourse={setSelectedCourseId}
+            onOpenCourseInfo={handleOpenCourseInfo}
+            onMatchCreated={(peer) => handleCreateChatForPeer(peer)}
             onGoToMatches={handleGoToMatches}
+            onGoToCourses={() => setTab("courses")}
           />
         )}
-        {tab === "chat" && <ChatPage currentUser={currentUser} />}
+        {tab === "chat" && (
+          <ChatPage
+            currentUser={currentUser}
+            createdChats={createdChats}
+            activeChatId={activeChatId}
+            onClearActiveChat={() => setActiveChatId(null)}
+          />
+        )}
       </main>
+
+      {/* 全域課堂資訊卡 */}
+      {infoSheetCourse && (
+        <div
+          className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/45"
+          onClick={handleCloseCourseInfo}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            onTouchStart={(e) => handleSwipeStart(e.touches[0].clientY)}
+            onTouchEnd={(e) => handleSwipeEnd(e.changedTouches[0].clientY)}
+            onPointerDown={(e) => handleSwipeStart(e.clientY)}
+            onPointerUp={(e) => handleSwipeEnd(e.clientY)}
+            className={`flex w-full max-w-md flex-col rounded-t-3xl bg-white shadow-2xl transition-all duration-300 ${
+              membersExpanded ? "max-h-[88vh]" : "max-h-[62vh]"
+            }`}
+          >
+            <div className="px-4 pt-3 pb-3 border-b border-slate-100">
+              <div className="mx-auto mb-2.5 h-1.5 w-10 rounded-full bg-slate-300" />
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <div className="flex items-center gap-1.5">
+                    <span className="rounded-md bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold text-indigo-700">
+                      課堂資訊卡
+                    </span>
+                    {infoSheetCourse.course_code && (
+                      <span className="font-mono text-[11px] text-slate-400">
+                        #{infoSheetCourse.course_code}
+                      </span>
+                    )}
+                  </div>
+                  <h2 className="mt-1.5 text-lg font-bold text-slate-900">
+                    {infoSheetCourse.name}
+                  </h2>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleCloseCourseInfo}
+                  className="rounded-full bg-slate-100 p-1.5 text-slate-500 hover:text-slate-800"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            <div className="flex-1 overflow-y-auto px-4 py-3 space-y-3">
+              <div className="space-y-2 rounded-2xl border border-slate-200 bg-slate-50 p-3.5 text-xs text-slate-700">
+                <div className="flex items-center justify-between">
+                  <span className="text-slate-400">授課教師</span>
+                  <span className="font-medium text-slate-900">
+                    {infoSheetCourse.instructor || "未填寫"}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-slate-400">上課時間</span>
+                  <span className="font-medium text-slate-900">
+                    {DAY_NUM_TO_LABEL[infoSheetCourse.day_of_week] || "週一"}{" "}
+                    {infoSheetCourse.start_time} - {infoSheetCourse.end_time}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-slate-400">教室地點</span>
+                  <span className="font-medium text-slate-900">
+                    {infoSheetCourse.location || "未填寫"}
+                  </span>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setMembersExpanded((v) => !v)}
+                className="w-full rounded-2xl border border-dashed border-indigo-200 bg-indigo-50/60 py-2.5 px-3 flex items-center justify-center gap-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-50 transition"
+              >
+                {membersExpanded ? (
+                  <>
+                    <ChevronDown className="w-4 h-4" />
+                    <span>收合課堂成員名單（{infoSheetMembers.length} 位同學）</span>
+                  </>
+                ) : (
+                  <>
+                    <ChevronUp className="w-4 h-4 animate-bounce" />
+                    <span>上滑查看課堂成員（{infoSheetMembers.length}）</span>
+                  </>
+                )}
+              </button>
+
+              {sheetMatchNotice && (
+                <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-3.5 space-y-2">
+                  <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-800">
+                    <Sparkles className="w-4 h-4 shrink-0" />
+                    <span>與 {sheetMatchNotice.peerName} 配對成功！</span>
+                  </div>
+                  <p className="text-xs text-emerald-700 font-medium">
+                    {sheetMatchNotice.text}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => handleJumpToCreatedChat(sheetMatchNotice.matchId)}
+                    className="w-full rounded-xl bg-emerald-700 py-2 text-xs font-semibold text-white hover:bg-emerald-600 transition"
+                  >
+                    立即前往聊天室
+                  </button>
+                </div>
+              )}
+
+              {membersExpanded && (
+                <div className="space-y-2 pt-1">
+                  {infoSheetMembersLoading ? (
+                    <div className="py-6 text-center text-xs text-slate-400">
+                      載入課堂成員中...
+                    </div>
+                  ) : infoSheetMembers.length === 0 ? (
+                    <div className="rounded-xl bg-stone-50 py-6 text-center text-xs text-slate-400">
+                      目前還沒有其他同學加入這門課。
+                    </div>
+                  ) : (
+                    infoSheetMembers.map((m) => {
+                      const mId = m.user_id || m.id;
+                      const displayName = m.nickname || m.name || "同學";
+                      const avatarSrc = m.avatar_url || m.avatar;
+                      const status = getMemberStatus(m);
+
+                      return (
+                        <button
+                          key={mId}
+                          type="button"
+                          onClick={() => setSelectedSheetMember(m)}
+                          className="flex w-full items-center gap-3 rounded-2xl border border-slate-200 bg-white p-3 text-left hover:border-slate-300 active:bg-slate-50 transition"
+                        >
+                          {avatarSrc ? (
+                            <img
+                              src={avatarSrc}
+                              alt={displayName}
+                              className="h-11 w-11 shrink-0 rounded-xl object-cover border border-stone-200"
+                            />
+                          ) : (
+                            <div
+                              className={`h-11 w-11 shrink-0 rounded-xl flex items-center justify-center text-sm font-bold ${getAvatarColor(
+                                displayName
+                              )}`}
+                            >
+                              {displayName.slice(0, 1)}
+                            </div>
+                          )}
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-1.5">
+                              <span className="truncate text-sm font-semibold text-slate-900">
+                                {displayName}
+                              </span>
+                              {status === "matched" && (
+                                <span className="text-[10px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-full px-2 py-0.5">
+                                  已認識
+                                </span>
+                              )}
+                              {status === "pending" && (
+                                <span className="text-[10px] font-semibold text-amber-700 bg-amber-50 border border-amber-200 rounded-full px-2 py-0.5">
+                                  已傳送申請
+                                </span>
+                              )}
+                            </div>
+                            <div className="truncate text-xs text-slate-400">
+                              {m.department || "系級未填寫"}
+                            </div>
+                          </div>
+                          <span className="text-xs text-slate-400">›</span>
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
+              )}
+            </div>
+
+            <div className="border-t border-slate-100 bg-white px-4 py-3">
+              <button
+                type="button"
+                onClick={() => handleOpenCourseThread(infoSheetCourse)}
+                className="w-full rounded-xl bg-slate-900 py-3 text-xs font-semibold text-white hover:bg-slate-800 active:scale-[0.99] transition flex items-center justify-center gap-1.5"
+              >
+                <MessageSquare className="w-4 h-4" />
+                <span>進入「{infoSheetCourse.name}」課堂討論串</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 螢幕中央個人資料卡 */}
+      <MemberDetailModal
+        peer={selectedSheetMember}
+        relationStatus={getMemberStatus(selectedSheetMember)}
+        submitting={sheetLikeSubmitting}
+        onClose={() => setSelectedSheetMember(null)}
+        onLike={handleFriendMemberFromSheet}
+      />
 
       <ProfileModal
         open={showProfileModal}

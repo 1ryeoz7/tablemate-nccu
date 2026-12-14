@@ -1,4 +1,6 @@
-﻿const STORAGE_KEY = 'tablemate_nccu_db_v1';
+﻿import { SENSITIVE_KEYWORDS } from '../config/keywords.js';
+
+const STORAGE_KEY = 'tablemate_nccu_db_v1';
 
 const DAY_DEFS = [
   { key: 'MON', short: '一' },
@@ -32,20 +34,7 @@ function makeAvatarSvg(label, bg1, bg2) {
   return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
 }
 
-export const SENSITIVE_KEYWORDS = [
-  '白痴',
-  '白癡',
-  '廢物',
-  '垃圾',
-  '去死',
-  '智障',
-  '低能',
-  '腦殘',
-  '幹你娘',
-  '靠北',
-  '滾蛋',
-  '畜生',
-];
+export { SENSITIVE_KEYWORDS };
 
 const INITIAL_DB = {
   users: [

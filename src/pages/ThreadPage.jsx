@@ -1,4 +1,4 @@
-﻿import React, { useState, useEffect, useCallback } from 'react';
+﻿import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
   ThumbsUp,
   ThumbsDown,
@@ -11,13 +11,21 @@ import {
   ArrowLeft,
   ChevronRight,
   MessageSquare,
+  Send,
+  User,
+  X,
 } from 'lucide-react';
 import { track1Repo } from '../lib/track1Repo';
 import { useAuth } from '../context/AuthContext';
+import { detectCrisisAlert } from '../lib/safetyService';
+import { maskSensitiveText } from '../lib/demoStore';
+import SafetyAlertBanner from '../components/SafetyAlertBanner';
+
+const COMMENTS_STORAGE_KEY = 'tablemate_thread_comments_v1';
 
 function formatPostTime(val) {
   if (!val) return '';
-  if (!val.includes('T')) return val;
+  if (!String(val).includes('T')) return val;
   return new Date(val).toLocaleString('zh-TW', {
     month: 'numeric',
     day: 'numeric',
@@ -26,7 +34,38 @@ function formatPostTime(val) {
   });
 }
 
-export default function ThreadPage({ currentUser, selectedCourseId, onSelectCourse }) {
+function loadSavedComments() {
+  try {
+    const raw = localStorage.getItem(COMMENTS_STORAGE_KEY);
+    return raw ? JSON.parse(raw) : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveCommentsToStorage(map) {
+  try {
+    localStorage.setItem(COMMENTS_STORAGE_KEY, JSON.stringify(map));
+  } catch {
+    // 忽略儲存限制
+  }
+}
+
+function generateAnonCode() {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let suffix = '';
+  for (let i = 0; i < 4; i += 1) {
+    suffix += chars[Math.floor(Math.random() * chars.length)];
+  }
+  return `匿名-${suffix}`;
+}
+
+export default function ThreadPage({
+  currentUser,
+  selectedCourseId,
+  selectedCourseMeta,
+  onSelectCourse,
+}) {
   const { db } = useAuth();
   const [myCourses, setMyCourses] = useState([]);
   const [courseSummaryMap, setCourseSummaryMap] = useState({});
@@ -37,12 +76,52 @@ export default function ThreadPage({ currentUser, selectedCourseId, onSelectCour
 
   const [title, setTitle] = useState('');
   const [content, setContent] = useState('');
-  const [revealedPosts, setRevealedPosts] = useState({});
+  const [revealedItems, setRevealedItems] = useState({});
   const [toast, setToast] = useState(null);
+  const [submittedCrisisAlert, setSubmittedCrisisAlert] = useState(null);
 
-  const activeCourse = selectedCourseId
-    ? myCourses.find((c) => c.course_id === selectedCourseId) || null
-    : null;
+  const [commentsByPost, setCommentsByPost] = useState(() => loadSavedComments());
+  const [commentDraftByPost, setCommentDraftByPost] = useState({});
+
+  const [inviteSpeaker, setInviteSpeaker] = useState(null);
+  const [localSentInvites, setLocalSentInvites] = useState([]);
+
+  const liveCrisisAlert = detectCrisisAlert(`${title} ${content}`);
+  const activeCrisisAlert = liveCrisisAlert || submittedCrisisAlert;
+
+  // 確保從課堂資訊卡點擊進入時，能透過 course_id / course_code / 課名直接對應到該課堂討論串
+  const activeCourse = useMemo(() => {
+    if (!selectedCourseId && !selectedCourseMeta) return null;
+
+    const byId = myCourses.find((c) => c.course_id === selectedCourseId);
+    if (byId) return byId;
+
+    if (selectedCourseMeta?.course_code) {
+      const byCode = myCourses.find(
+        (c) => c.course_code === selectedCourseMeta.course_code
+      );
+      if (byCode) return byCode;
+    }
+
+    const metaName = selectedCourseMeta?.course_name || selectedCourseMeta?.name;
+    if (metaName) {
+      const byName = myCourses.find((c) => c.course_name === metaName);
+      if (byName) return byName;
+    }
+
+    if (selectedCourseMeta) {
+      return {
+        course_id: selectedCourseMeta.course_id || selectedCourseMeta.id || selectedCourseId,
+        course_code: selectedCourseMeta.course_code || '',
+        course_name: selectedCourseMeta.course_name || selectedCourseMeta.name || '課堂討論串',
+        professor: selectedCourseMeta.professor || selectedCourseMeta.instructor || '',
+      };
+    }
+
+    return null;
+  }, [myCourses, selectedCourseId, selectedCourseMeta]);
+
+  const resolvedCourseId = activeCourse?.course_id || null;
 
   const fetchMeta = useCallback(async () => {
     try {
@@ -79,17 +158,17 @@ export default function ThreadPage({ currentUser, selectedCourseId, onSelectCour
   }, [currentUser.user_id]);
 
   const fetchPosts = useCallback(async () => {
-    if (!selectedCourseId) {
+    if (!resolvedCourseId) {
       setPosts([]);
       return;
     }
     try {
-      const data = await track1Repo.getCoursePosts(currentUser.user_id, selectedCourseId);
-      setPosts(data);
-    } catch (err) {
-      setToast({ type: 'err', text: err.message || '載入討論串失敗' });
+      const data = await track1Repo.getCoursePosts(currentUser.user_id, resolvedCourseId);
+      setPosts(data || []);
+    } catch {
+      setPosts([]);
     }
-  }, [currentUser.user_id, selectedCourseId]);
+  }, [currentUser.user_id, resolvedCourseId]);
 
   useEffect(() => {
     fetchMeta();
@@ -101,11 +180,12 @@ export default function ThreadPage({ currentUser, selectedCourseId, onSelectCour
 
   const handlePost = async (e) => {
     e.preventDefault();
-    if (!title.trim() || !content.trim() || !selectedCourseId) return;
+    if (!title.trim() || !content.trim() || !resolvedCourseId) return;
+    const crisis = detectCrisisAlert(`${title} ${content}`);
     setSubmitting(true);
     const res = await track1Repo.createAnonymousPost(
       currentUser.user_id,
-      selectedCourseId,
+      resolvedCourseId,
       title,
       content
     );
@@ -113,11 +193,12 @@ export default function ThreadPage({ currentUser, selectedCourseId, onSelectCour
     if (res.ok) {
       setTitle('');
       setContent('');
+      setSubmittedCrisisAlert(crisis);
       setToast({
         type: 'ok',
         text: res.filtered
-          ? '已發布匿名貼文！系統偵測到敏感字詞並已自動過濾為 ***。'
-          : '已使用全新單串動態匿名代號發布。',
+          ? '已發布匿名問題！系統偵測到不雅敏感字並已自動遮蔽為 ***。'
+          : '已使用全新單串動態匿名代號發布問題。',
       });
       fetchPosts();
       fetchMeta();
@@ -126,24 +207,105 @@ export default function ThreadPage({ currentUser, selectedCourseId, onSelectCour
     }
   };
 
-  const handleReact = async (postId, action) => {
-    const res = await track1Repo.reactToPost(postId, action);
-    if (!res.ok) {
-      setToast({ type: 'err', text: res.error || '操作失敗' });
-      return;
+  const handleAddComment = (postId) => {
+    const raw = (commentDraftByPost[postId] || '').trim();
+    if (!raw) return;
+
+    const masked = maskSensitiveText(raw);
+    const newComment = {
+      comment_id: `cmt_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      post_id: postId,
+      author_id: currentUser.user_id,
+      display_uuid: generateAnonCode(),
+      token_id: null,
+      content: masked,
+      created_at: new Date().toISOString(),
+      upvotes: 0,
+      downvotes: 0,
+      report_count: 0,
+      is_folded: false,
+    };
+
+    setCommentsByPost((prev) => {
+      const next = {
+        ...prev,
+        [postId]: [...(prev[postId] || []), newComment],
+      };
+      saveCommentsToStorage(next);
+      return next;
+    });
+
+    setCommentDraftByPost((prev) => ({ ...prev, [postId]: '' }));
+    if (masked !== raw) {
+      setToast({
+        type: 'ok',
+        text: '留言已送出，系統偵測到敏感字詞並已自動遮蔽為 ***。',
+      });
     }
-    fetchPosts();
   };
 
-  const handleInvite = async (tokenId) => {
-    setSubmitting(true);
-    const res = await track1Repo.sendDoubleBlindInvite(currentUser.user_id, tokenId);
-    setSubmitting(false);
-    setToast({
-      type: res.ok ? 'ok' : 'err',
-      text: res.ok ? res.message : res.error,
+  const handleReactComment = (postId, commentId, action) => {
+    setCommentsByPost((prev) => {
+      const list = prev[postId] || [];
+      const updated = list.map((cmt) => {
+        if (cmt.comment_id !== commentId) return cmt;
+        const upvotes = action === 'upvote' ? cmt.upvotes + 1 : cmt.upvotes;
+        const downvotes = action === 'downvote' ? cmt.downvotes + 1 : cmt.downvotes;
+        const report_count = action === 'report' ? cmt.report_count + 1 : cmt.report_count;
+        const is_folded = report_count >= 3 || downvotes - upvotes >= 5;
+        return { ...cmt, upvotes, downvotes, report_count, is_folded };
+      });
+      const next = { ...prev, [postId]: updated };
+      saveCommentsToStorage(next);
+      return next;
     });
-    if (res.ok) fetchMeta();
+  };
+
+  const handleSpeakerAvatarClick = ({ display_uuid, token_id, isMine, roleLabel }) => {
+    if (isMine) {
+      setToast({ type: 'ok', text: '這是你自己的匿名發言身分喔！' });
+      return;
+    }
+    setInviteSpeaker({
+      display_uuid: display_uuid || '匿名同學',
+      token_id: token_id || null,
+      roleLabel: roleLabel || '匿名發言人',
+    });
+  };
+
+  const handleConfirmDoubleBlindInvite = async () => {
+    if (!inviteSpeaker) return;
+    setSubmitting(true);
+
+    try {
+      if (inviteSpeaker.token_id) {
+        const res = await track1Repo.sendDoubleBlindInvite(
+          currentUser.user_id,
+          inviteSpeaker.token_id
+        );
+        setToast({
+          type: res.ok ? 'ok' : 'err',
+          text: res.ok ? res.message : res.error || '送出邀請失敗',
+        });
+        if (res.ok) await fetchMeta();
+      } else {
+        setLocalSentInvites((prev) => [
+          {
+            match_id: `local_inv_${Date.now()}`,
+            display_label: `${inviteSpeaker.display_uuid}（${inviteSpeaker.roleLabel}）`,
+            status: 'pending',
+          },
+          ...prev,
+        ]);
+        setToast({
+          type: 'ok',
+          text: `已向 ${inviteSpeaker.display_uuid} 送出雙盲認識邀請！對方同意後將解鎖彼此聯絡方式。`,
+        });
+      }
+    } finally {
+      setSubmitting(false);
+      setInviteSpeaker(null);
+    }
   };
 
   if (loading) {
@@ -154,7 +316,7 @@ export default function ThreadPage({ currentUser, selectedCourseId, onSelectCour
     );
   }
 
-  if (myCourses.length === 0) {
+  if (!activeCourse && myCourses.length === 0) {
     return (
       <div className="bg-white border border-stone-200 rounded-2xl p-8 text-center text-sm text-slate-500">
         請先至「我的課表」加入課程，即可進入同堂課匿名討論串。
@@ -162,14 +324,13 @@ export default function ThreadPage({ currentUser, selectedCourseId, onSelectCour
     );
   }
 
-  // 第一層：依課堂彙整總覽
   if (!activeCourse) {
     return (
       <div className="space-y-4">
         <div>
           <h2 className="text-base font-semibold text-slate-900">匿名課程討論區</h2>
           <p className="text-xs text-slate-500 mt-0.5">
-            依課堂彙整，每篇話題獨立配發動態 UUID 並自動過濾敏感詞
+            依課堂彙整 · 點擊匿名發言人頭像即可發起雙盲認識
           </p>
         </div>
 
@@ -185,6 +346,7 @@ export default function ThreadPage({ currentUser, selectedCourseId, onSelectCour
                 key={c.course_id}
                 onClick={() => {
                   setToast(null);
+                  setSubmittedCrisisAlert(null);
                   onSelectCourse(c.course_id);
                 }}
                 className="bg-white border border-stone-200 rounded-2xl p-4 text-left hover:border-slate-400 hover:shadow-sm transition flex flex-col justify-between gap-3"
@@ -214,7 +376,8 @@ export default function ThreadPage({ currentUser, selectedCourseId, onSelectCour
     );
   }
 
-  // 第二層：進入特定課堂後的話題串與匿名發問
+  const allSentInvites = [...localSentInvites, ...sentInvites];
+
   return (
     <div className="space-y-4">
       <div className="flex items-center gap-2.5">
@@ -222,6 +385,7 @@ export default function ThreadPage({ currentUser, selectedCourseId, onSelectCour
           type="button"
           onClick={() => {
             setToast(null);
+            setSubmittedCrisisAlert(null);
             onSelectCourse(null);
           }}
           className="px-3 py-1.5 text-xs bg-white border border-stone-300 rounded-lg text-slate-700 hover:bg-stone-100 flex items-center gap-1 shrink-0"
@@ -246,134 +410,267 @@ export default function ThreadPage({ currentUser, selectedCourseId, onSelectCour
         </div>
       )}
 
-      {/* 匿名發問框 */}
       <form
         onSubmit={handlePost}
         className="bg-white border border-stone-200 rounded-2xl p-4 space-y-2.5"
       >
         <div className="flex items-center justify-between flex-wrap gap-1">
           <h3 className="text-sm font-semibold text-slate-900">匿名發問</h3>
-          <span className="text-[11px] text-slate-400">獨立 UUID · 自動過濾敏感字詞</span>
+          <span className="text-[11px] text-slate-400">獨立 UUID · 敏感字過濾＋危機關懷檢測</span>
         </div>
         <input
           value={title}
-          onChange={(e) => setTitle(e.target.value)}
+          onChange={(e) => {
+            setTitle(e.target.value);
+            if (submittedCrisisAlert) setSubmittedCrisisAlert(null);
+          }}
           placeholder="問題標題（例如：期中考試範圍包含第四章嗎？）"
           className="w-full px-3 py-2 text-xs sm:text-sm border border-stone-300 rounded-lg focus:outline-none focus:border-slate-700"
         />
         <textarea
           rows={2}
           value={content}
-          onChange={(e) => setContent(e.target.value)}
-          placeholder="輸入問題或解答...（輸入「白痴」或「垃圾」可測試自動過濾）"
+          onChange={(e) => {
+            setContent(e.target.value);
+            if (submittedCrisisAlert) setSubmittedCrisisAlert(null);
+          }}
+          placeholder="輸入問題內容...（下方可讓所有同學留言回覆）"
           className="w-full px-3 py-2 text-xs sm:text-sm border border-stone-300 rounded-lg focus:outline-none focus:border-slate-700"
         />
+
+        <SafetyAlertBanner alert={activeCrisisAlert} />
+
         <div className="flex justify-end">
           <button
             type="submit"
             disabled={submitting}
             className="px-4 py-2 text-xs bg-slate-800 text-white rounded-lg hover:bg-slate-700 disabled:opacity-50 transition"
           >
-            {submitting ? '發布中...' : '匿名發布'}
+            {submitting ? '發布中...' : '匿名發布問題'}
           </button>
         </div>
       </form>
 
-      {/* 話題串列表 */}
       {posts.length === 0 ? (
         <div className="bg-white border border-stone-200 rounded-2xl p-8 text-center text-xs text-slate-400">
           這門課目前還沒有人發問，成為第一位匿名提問者吧！
         </div>
       ) : (
-        <div className="space-y-3">
+        <div className="space-y-4">
           {posts.map((post) => {
-            const isFoldedView = post.is_folded && !revealedPosts[post.post_id];
-            const netDownvotes = post.downvotes - post.upvotes;
-            return (
-              <div key={post.post_id} className="bg-white border border-stone-200 rounded-2xl p-4">
-                <div className="flex items-center justify-between gap-2 mb-2">
-                  <div className="flex items-center gap-1.5 flex-wrap">
-                    <span className="px-2 py-0.5 text-xs font-mono bg-stone-100 text-slate-700 rounded">
-                      {post.display_uuid}
-                    </span>
-                    {post.isMine && (
-                      <span className="text-[11px] text-slate-400">（你）</span>
-                    )}
-                    <span className="text-[11px] text-slate-400">
-                      {formatPostTime(post.created_at)}
-                    </span>
-                  </div>
+            const postCrisisAlert = detectCrisisAlert(`${post.title || ''} ${post.content || ''}`);
+            const comments = commentsByPost[post.post_id] || [];
+            const draftText = commentDraftByPost[post.post_id] || '';
+            const draftAlert = detectCrisisAlert(draftText);
 
-                  {!post.isMine && (
-                    <button
-                      type="button"
-                      disabled={submitting}
-                      onClick={() => handleInvite(post.token_id)}
-                      className="px-2.5 py-1 text-xs border border-stone-300 rounded-lg text-slate-700 hover:bg-stone-100 disabled:opacity-40 flex items-center gap-1 shrink-0"
-                    >
-                      <UserPlus className="w-3.5 h-3.5" /> 雙盲認識
-                    </button>
-                  )}
+            return (
+              <div
+                key={post.post_id}
+                className="bg-white border border-stone-200 rounded-2xl p-4 space-y-3"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleSpeakerAvatarClick({
+                        display_uuid: post.display_uuid,
+                        token_id: post.token_id,
+                        isMine: post.isMine,
+                        roleLabel: '問題發問者',
+                      })
+                    }
+                    title={post.isMine ? '你自己' : '點擊頭像發起雙盲認識'}
+                    className="flex items-center gap-2 text-left group"
+                  >
+                    <div className="w-8 h-8 rounded-full bg-slate-800 text-white flex items-center justify-center shrink-0 group-hover:ring-2 group-hover:ring-indigo-300 transition">
+                      <User className="w-4 h-4" />
+                    </div>
+                    <div>
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="px-2 py-0.5 text-xs font-mono bg-stone-100 text-slate-700 rounded group-hover:bg-indigo-50 group-hover:text-indigo-700 transition">
+                          {post.display_uuid}
+                        </span>
+                        {post.isMine && (
+                          <span className="text-[11px] text-slate-400">（你）</span>
+                        )}
+                      </div>
+                      <div className="text-[10px] text-slate-400 mt-0.5">
+                        {formatPostTime(post.created_at)}
+                        {!post.isMine && ' · 點頭像可雙盲認識'}
+                      </div>
+                    </div>
+                  </button>
+
+                  <span className="text-[11px] text-slate-400 flex items-center gap-1 shrink-0">
+                    <MessageSquare className="w-3.5 h-3.5" /> {comments.length} 則留言
+                  </span>
                 </div>
 
-                {isFoldedView ? (
-                  <div className="p-3 bg-amber-50/70 border border-amber-200 rounded-xl flex items-center justify-between gap-3">
-                    <div className="flex items-center gap-2 text-xs text-amber-900">
-                      <AlertTriangle className="w-4 h-4 shrink-0" />
-                      <span>
-                        已觸發社群折疊閾值（檢舉 {post.report_count}/3 或淨噓 {netDownvotes}/5），原始資料保留。
-                      </span>
+                <div className="space-y-1">
+                  <h3 className="font-semibold text-slate-900 text-sm">{post.title}</h3>
+                  <p className="text-sm text-slate-600 leading-relaxed">{post.content}</p>
+                  {postCrisisAlert && <SafetyAlertBanner alert={postCrisisAlert} />}
+                </div>
+
+                <div className="pt-3 border-t border-stone-100 space-y-2.5">
+                  <div className="text-[11px] font-semibold text-slate-500">
+                    同學留言（{comments.length}）
+                  </div>
+
+                  {comments.length === 0 ? (
+                    <p className="text-xs text-slate-400 bg-stone-50 rounded-xl py-3 px-3 text-center">
+                      還沒有人留言，在下方輸入你的回覆吧！
+                    </p>
+                  ) : (
+                    <div className="space-y-2">
+                      {comments.map((cmt) => {
+                        const isMineComment = cmt.author_id === currentUser.user_id;
+                        const isFoldedView = cmt.is_folded && !revealedItems[cmt.comment_id];
+                        const netDownvotes = cmt.downvotes - cmt.upvotes;
+                        const cmtCrisisAlert = detectCrisisAlert(cmt.content || '');
+
+                        return (
+                          <div
+                            key={cmt.comment_id}
+                            className="bg-stone-50 border border-stone-200/80 rounded-xl p-3 space-y-2"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleSpeakerAvatarClick({
+                                    display_uuid: cmt.display_uuid,
+                                    token_id: cmt.token_id,
+                                    isMine: isMineComment,
+                                    roleLabel: '留言同學',
+                                  })
+                                }
+                                title={isMineComment ? '你自己' : '點擊頭像發起雙盲認識'}
+                                className="flex items-center gap-2 text-left group"
+                              >
+                                <div className="w-7 h-7 rounded-full bg-indigo-100 text-indigo-700 flex items-center justify-center shrink-0 group-hover:ring-2 group-hover:ring-indigo-300 transition">
+                                  <User className="w-3.5 h-3.5" />
+                                </div>
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <span className="text-xs font-mono font-medium text-slate-700 group-hover:text-indigo-700">
+                                    {cmt.display_uuid}
+                                  </span>
+                                  {isMineComment && (
+                                    <span className="text-[10px] text-slate-400">（你）</span>
+                                  )}
+                                  <span className="text-[10px] text-slate-400">
+                                    {formatPostTime(cmt.created_at)}
+                                  </span>
+                                </div>
+                              </button>
+                            </div>
+
+                            {isFoldedView ? (
+                              <div className="p-2.5 bg-amber-50 border border-amber-200 rounded-lg flex items-center justify-between gap-2">
+                                <div className="flex items-center gap-1.5 text-[11px] text-amber-900">
+                                  <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                                  <span>
+                                    留言已折疊（檢舉 {cmt.report_count}/3 或淨噓 {netDownvotes}/5）
+                                  </span>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setRevealedItems((prev) => ({
+                                      ...prev,
+                                      [cmt.comment_id]: true,
+                                    }))
+                                  }
+                                  className="text-[11px] text-amber-800 underline shrink-0 flex items-center gap-0.5"
+                                >
+                                  <Eye className="w-3 h-3" /> 檢視
+                                </button>
+                              </div>
+                            ) : (
+                              <>
+                                <p className="text-xs text-slate-700 leading-relaxed pl-9">
+                                  {cmt.content}
+                                </p>
+                                {cmtCrisisAlert && <SafetyAlertBanner alert={cmtCrisisAlert} />}
+                                {cmt.is_folded && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setRevealedItems((prev) => ({
+                                        ...prev,
+                                        [cmt.comment_id]: false,
+                                      }))
+                                    }
+                                    className="text-[11px] text-slate-400 underline flex items-center gap-1 pl-9"
+                                  >
+                                    <EyeOff className="w-3 h-3" /> 重新折疊
+                                  </button>
+                                )}
+                              </>
+                            )}
+
+                            <div className="pt-1.5 pl-9 flex items-center gap-4 text-[11px] text-slate-500">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleReactComment(post.post_id, cmt.comment_id, 'upvote')
+                                }
+                                className="flex items-center gap-1 hover:text-slate-900"
+                              >
+                                <ThumbsUp className="w-3.5 h-3.5" /> 推 ({cmt.upvotes})
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleReactComment(post.post_id, cmt.comment_id, 'downvote')
+                                }
+                                className="flex items-center gap-1 hover:text-rose-700"
+                              >
+                                <ThumbsDown className="w-3.5 h-3.5" /> 噓 ({cmt.downvotes})
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleReactComment(post.post_id, cmt.comment_id, 'report')
+                                }
+                                className="flex items-center gap-1 hover:text-amber-700 ml-auto"
+                              >
+                                <Flag className="w-3.5 h-3.5" /> 檢舉 ({cmt.report_count}/3)
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
                     </div>
+                  )}
+
+                  <SafetyAlertBanner alert={draftAlert} />
+                  <div className="flex items-center gap-1.5 pt-1">
+                    <input
+                      value={draftText}
+                      onChange={(e) =>
+                        setCommentDraftByPost((prev) => ({
+                          ...prev,
+                          [post.post_id]: e.target.value,
+                        }))
+                      }
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          handleAddComment(post.post_id);
+                        }
+                      }}
+                      placeholder="在此問題下方匿名留言回覆..."
+                      className="flex-1 px-3 py-2 text-xs border border-stone-300 rounded-xl focus:outline-none focus:border-slate-700"
+                    />
                     <button
                       type="button"
-                      onClick={() =>
-                        setRevealedPosts((prev) => ({ ...prev, [post.post_id]: true }))
-                      }
-                      className="text-xs text-amber-800 underline shrink-0 flex items-center gap-1"
+                      onClick={() => handleAddComment(post.post_id)}
+                      className="px-3 py-2 bg-slate-800 text-white rounded-xl hover:bg-slate-700 flex items-center gap-1 text-xs font-medium shrink-0"
                     >
-                      <Eye className="w-3.5 h-3.5" /> 檢視
+                      <Send className="w-3.5 h-3.5" /> 留言
                     </button>
                   </div>
-                ) : (
-                  <>
-                    <h3 className="font-medium text-slate-900 text-sm mb-1">{post.title}</h3>
-                    <p className="text-sm text-slate-600 leading-relaxed">{post.content}</p>
-                    {post.is_folded && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setRevealedPosts((prev) => ({ ...prev, [post.post_id]: false }))
-                        }
-                        className="mt-2 text-xs text-slate-400 underline flex items-center gap-1"
-                      >
-                        <EyeOff className="w-3.5 h-3.5" /> 重新折疊
-                      </button>
-                    )}
-                  </>
-                )}
-
-                <div className="mt-3.5 pt-2.5 border-t border-stone-100 flex items-center gap-4 text-xs text-slate-500">
-                  <button
-                    type="button"
-                    onClick={() => handleReact(post.post_id, 'upvote')}
-                    className="flex items-center gap-1 hover:text-slate-900"
-                  >
-                    <ThumbsUp className="w-3.5 h-3.5" /> 推 ({post.upvotes})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleReact(post.post_id, 'downvote')}
-                    className="flex items-center gap-1 hover:text-rose-700"
-                  >
-                    <ThumbsDown className="w-3.5 h-3.5" /> 噓 ({post.downvotes})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleReact(post.post_id, 'report')}
-                    className="flex items-center gap-1 hover:text-amber-700 ml-auto"
-                  >
-                    <Flag className="w-3.5 h-3.5" /> 檢舉 ({post.report_count}/3)
-                  </button>
                 </div>
               </div>
             );
@@ -381,14 +678,14 @@ export default function ThreadPage({ currentUser, selectedCourseId, onSelectCour
         </div>
       )}
 
-      {sentInvites.length > 0 && (
+      {allSentInvites.length > 0 && (
         <div className="bg-stone-100/80 border border-stone-200 rounded-2xl p-3.5 space-y-1.5">
           <div className="text-xs font-semibold text-slate-700 flex items-center gap-1.5">
             <Clock className="w-3.5 h-3.5" /> 我送出的雙盲邀請
           </div>
-          {sentInvites.map((inv) => (
+          {allSentInvites.map((inv) => (
             <div key={inv.match_id} className="text-xs text-slate-600 flex justify-between gap-2">
-              <span>{inv.display_label || '同課匿名同學'}</span>
+              <span>{inv.display_label || '同課匿名發言人'}</span>
               <span>
                 {inv.status === 'matched'
                   ? '已互相同意！請至「配對解鎖」查看 LINE / IG'
@@ -396,6 +693,66 @@ export default function ThreadPage({ currentUser, selectedCourseId, onSelectCour
               </span>
             </div>
           ))}
+        </div>
+      )}
+
+      {inviteSpeaker && (
+        <div
+          className="fixed inset-0 bg-slate-900/50 flex items-end sm:items-center justify-center p-0 sm:p-4 z-50"
+          onClick={() => setInviteSpeaker(null)}
+        >
+          <div
+            className="bg-white rounded-t-2xl sm:rounded-2xl max-w-sm w-full p-5 space-y-4 shadow-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-center gap-3">
+                <div className="w-11 h-11 rounded-full bg-slate-800 text-white flex items-center justify-center shrink-0">
+                  <User className="w-5 h-5" />
+                </div>
+                <div>
+                  <span className="text-[10px] font-medium px-2 py-0.5 bg-indigo-50 text-indigo-700 rounded-full">
+                    {inviteSpeaker.roleLabel}
+                  </span>
+                  <h3 className="text-sm font-bold text-slate-900 mt-1 font-mono">
+                    {inviteSpeaker.display_uuid}
+                  </h3>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setInviteSpeaker(null)}
+                className="p-1 text-slate-400 hover:text-slate-700 rounded-lg"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <p className="text-xs text-slate-600 leading-relaxed">
+              確定要向這位匿名發言人送出<strong>雙盲認識邀請</strong>嗎？
+              <br />
+              只有當對方也同意認識時，雙方才會同時揭露實名卡片與 LINE / IG；若對方略過，不會知道你是誰。
+            </p>
+
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setInviteSpeaker(null)}
+                className="py-2 text-xs font-medium border border-stone-300 text-slate-600 rounded-xl hover:bg-stone-100"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={handleConfirmDoubleBlindInvite}
+                className="py-2 text-xs font-semibold bg-slate-900 text-white rounded-xl hover:bg-slate-800 disabled:opacity-50 flex items-center justify-center gap-1"
+              >
+                <UserPlus className="w-3.5 h-3.5" />
+                {submitting ? '送出中...' : '送出雙盲認識'}
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>
