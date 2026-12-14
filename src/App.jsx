@@ -21,7 +21,7 @@ import MemberDetailModal, {
   getAvatarColor,
   resolveRelationStatus,
 } from "./components/MemberDetailModal";
-import MobileTableMateApp from "./components/MobileTableMateApp";
+import CoursePage from "./pages/CoursePage";
 import LoginPage from "./pages/LoginPage";
 import ThreadPage from "./pages/ThreadPage";
 import CardMatchPage from "./pages/CardMatchPage";
@@ -420,11 +420,16 @@ export default function App() {
     setTab(nextTab);
   };
 
-  const handleOpenCourseThread = (course) => {
-    const targetId = course?.course_id || course?.id || null;
+  const handleOpenCourseThread = (courseOrId) => {
+    const targetId =
+      typeof courseOrId === "string"
+        ? courseOrId
+        : courseOrId?.course_id || courseOrId?.id || null;
     handleCloseCourseInfo();
     setSelectedCourseId(targetId);
-    setSelectedCourseMeta(course || null);
+    setSelectedCourseMeta(
+      typeof courseOrId === "string" ? { course_id: targetId } : courseOrId || null
+    );
     setTab("threads");
   };
 
@@ -642,13 +647,11 @@ export default function App() {
 
       <main className="px-2 py-2">
         {tab === "courses" && (
-          <MobileTableMateApp
-            courses={myCourses}
-            availableCourses={availableCourses}
-            onAddCourseToSchedule={handleAddCourseToSchedule}
-            onCreateCustomCourse={handleCreateCustomCourse}
-            onSearchCourses={handleSearchCourses}
-            onOpenCourseInfo={handleOpenCourseInfo}
+          <CoursePage
+            currentUser={currentUser}
+            isMobileLayout
+            onOpenThread={handleOpenCourseThread}
+            onGoToMatches={handleGoToMatches}
           />
         )}
         {tab === "threads" && (
