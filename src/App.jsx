@@ -26,6 +26,7 @@ import LoginPage from "./pages/LoginPage";
 import ThreadPage from "./pages/ThreadPage";
 import CardMatchPage from "./pages/CardMatchPage";
 import ChatPage from "./pages/ChatPage";
+import WeeklyTimetable from './components/WeeklyTimetable';
 
 const DAY_CODE_TO_NUM = { MON: 1, TUE: 2, WED: 3, THU: 4, FRI: 5 };
 const DAY_NUM_TO_CODE = { 1: "MON", 2: "TUE", 3: "WED", 4: "THU", 5: "FRI" };
