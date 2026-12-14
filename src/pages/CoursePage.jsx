@@ -1,18 +1,21 @@
-﻿import React, { useState, useEffect, useCallback, useMemo } from 'react';
+﻿import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   Search,
   Plus,
   AlertTriangle,
   Check,
-  Calendar,
   X,
   MessageSquare,
-  Users,
-  ChevronRight,
+  ChevronUp,
+  ChevronDown,
+  Sparkles,
 } from 'lucide-react';
 import { track1Repo } from '../lib/track1Repo';
 import { useAuth } from '../context/AuthContext';
-import MemberDetailModal, { CompactMemberCard } from '../components/MemberDetailModal';
+import MemberDetailModal, {
+  getAvatarColor,
+  resolveRelationStatus,
+} from '../components/MemberDetailModal';
 
 const DAYS = [
   { key: 'MON', label: '一', fullLabel: '週一' },
@@ -22,7 +25,7 @@ const DAYS = [
   { key: 'FRI', label: '五', fullLabel: '週五' },
 ];
 
-// 早上 08:00 到晚上 21:00，每小時一格（共 13 格：08:00-09:00 ~ 20:00-21:00）
+// 08:00 ~ 21:00，每小時一格（共 13 格）
 const PERIODS = Array.from({ length: 13 }, (_, idx) => {
   const startHour = 8 + idx;
   const endHour = startHour + 1;
@@ -35,19 +38,22 @@ const PERIODS = Array.from({ length: 13 }, (_, idx) => {
   };
 });
 
+const HOUR_HEIGHT = 44;
+const SENT_REQUESTS_KEY = 'tablemate_sent_requests_v1';
+
 const ALL_SLOT_OPTIONS = DAYS.flatMap((d) =>
   PERIODS.map((p) => ({
     id: `${d.key}_${p.num}`,
-    label: `${d.label} ${p.range}`,
+    label: `${d.fullLabel} ${p.range}`,
   }))
 );
 
-const COURSE_COLORS = [
-  'bg-slate-800 text-white border-slate-900',
-  'bg-emerald-700 text-white border-emerald-800',
-  'bg-amber-700 text-white border-amber-800',
-  'bg-indigo-700 text-white border-indigo-800',
-  'bg-stone-700 text-white border-stone-800',
+const COURSE_BLOCK_STYLES = [
+  'border-indigo-200 bg-indigo-50 text-indigo-950',
+  'border-emerald-200 bg-emerald-50 text-emerald-950',
+  'border-amber-200 bg-amber-50 text-amber-950',
+  'border-sky-200 bg-sky-50 text-sky-950',
+  'border-rose-200 bg-rose-50 text-rose-950',
 ];
 
 function formatSlots(slots = []) {
@@ -56,14 +62,12 @@ function formatSlots(slots = []) {
     .join('、');
 }
 
-function buildTimetableGrid(myCourses) {
-  const startCellMap = {};
-  const coveredCells = new Set();
-  const occupiedCells = new Set();
-  const validDays = new Set(DAYS.map((day) => day.key));
+function buildBlocksByDay(myCourses) {
+  const grouped = { MON: [], TUE: [], WED: [], THU: [], FRI: [] };
+  const validDays = new Set(DAYS.map((d) => d.key));
 
   myCourses.forEach((course, idx) => {
-    const colorClass = COURSE_COLORS[idx % COURSE_COLORS.length];
+    const colorClass = COURSE_BLOCK_STYLES[idx % COURSE_BLOCK_STYLES.length];
     const byDay = {};
 
     (course.time_slots || []).forEach((slotId) => {
@@ -71,44 +75,58 @@ function buildTimetableGrid(myCourses) {
       if (!match) return;
       const [, day, rawPeriod] = match;
       const period = Number(rawPeriod);
-      if (!validDays.has(day) || !Number.isInteger(period) || period < 1 || period > PERIODS.length) return;
+      if (!validDays.has(day) || !Number.isInteger(period) || period < 1 || period > PERIODS.length) {
+        return;
+      }
       if (!byDay[day]) byDay[day] = [];
       byDay[day].push(period);
     });
 
     Object.entries(byDay).forEach(([day, periodList]) => {
-      const sorted = [...new Set(periodList)]
-        .filter((period) => !occupiedCells.has(`${day}_${period}`))
-        .sort((a, b) => a - b);
+      const sorted = [...new Set(periodList)].sort((a, b) => a - b);
       let i = 0;
       while (i < sorted.length) {
         const start = sorted[i];
         let span = 1;
-        while (
-          i + span < sorted.length &&
-          sorted[i + span] === start + span &&
-          !occupiedCells.has(`${day}_${start + span}`) &&
-          start + span <= PERIODS.length
-        ) {
+        while (i + span < sorted.length && sorted[i + span] === start + span) {
           span += 1;
         }
-        startCellMap[`${day}_${start}`] = { course, span, colorClass };
-        for (let offset = 0; offset < span; offset += 1) {
-          const cellKey = `${day}_${start + offset}`;
-          occupiedCells.add(cellKey);
-          if (offset > 0) coveredCells.add(cellKey);
-        }
+        grouped[day].push({
+          key: `${course.course_id}_${day}_${start}`,
+          course,
+          start,
+          span,
+          topPx: (start - 1) * HOUR_HEIGHT,
+          heightPx: span * HOUR_HEIGHT - 2,
+          colorClass,
+        });
         i += span;
       }
     });
   });
 
-  return { startCellMap, coveredCells };
+  return grouped;
+}
+
+function loadSentRequests() {
+  try {
+    const raw = localStorage.getItem(SENT_REQUESTS_KEY);
+    return raw ? JSON.parse(raw) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveSentRequests(ids) {
+  try {
+    localStorage.setItem(SENT_REQUESTS_KEY, JSON.stringify(ids));
+  } catch {
+    // 忽略儲存限制
+  }
 }
 
 export default function CoursePage({
   currentUser,
-  isMobileLayout = false,
   onOpenThread,
   onGoToMatches,
 }) {
@@ -119,17 +137,24 @@ export default function CoursePage({
   const [loadError, setLoadError] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
+  // 可收合「+ 加課」抽屜狀態
+  const [showAddDrawer, setShowAddDrawer] = useState(false);
   const [query, setQuery] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
   const [showCreate, setShowCreate] = useState(false);
   const [createDayFilter, setCreateDayFilter] = useState('MON');
   const [feedback, setFeedback] = useState(null);
 
+  // 課堂資訊卡（底部上滑抽屜）狀態
   const [selectedCourse, setSelectedCourse] = useState(null);
+  const [membersExpanded, setMembersExpanded] = useState(false);
   const [courseMembers, setCourseMembers] = useState([]);
   const [membersLoading, setMembersLoading] = useState(false);
   const [selectedPeer, setSelectedPeer] = useState(null);
   const [likeSubmitting, setLikeSubmitting] = useState(false);
+  const [sentRequestIds, setSentRequestIds] = useState(() => loadSentRequests());
+  const [matchNotice, setMatchNotice] = useState(null);
+  const dragStartYRef = useRef(null);
 
   const [form, setForm] = useState({
     course_code: '',
@@ -142,8 +167,8 @@ export default function CoursePage({
     try {
       setLoadError('');
       const res = await track1Repo.getCoursesAndMine(currentUser.user_id);
-      setCourses(res.courses);
-      setMyCourseIds(res.myCourseIds);
+      setCourses(res.courses || []);
+      setMyCourseIds(res.myCourseIds || []);
     } catch (err) {
       setLoadError(err.message || '載入課程資料失敗，請稍後再試。');
     } finally {
@@ -166,9 +191,9 @@ export default function CoursePage({
         currentUser.user_id,
         selectedCourse.course_id
       );
-      setCourseMembers(list);
+      setCourseMembers(list || []);
       setSelectedPeer((prev) =>
-        prev ? list.find((item) => item.user_id === prev.user_id) || prev : null
+        prev ? (list || []).find((item) => item.user_id === prev.user_id) || prev : null
       );
     } catch {
       setCourseMembers([]);
@@ -184,11 +209,15 @@ export default function CoursePage({
   useEffect(() => {
     if (!selectedCourse) return undefined;
     const handleKeyDown = (event) => {
-      if (event.key === 'Escape') setSelectedCourse(null);
+      if (event.key === 'Escape' && !selectedPeer) {
+        setSelectedCourse(null);
+        setMembersExpanded(false);
+        setMatchNotice(null);
+      }
     };
     document.addEventListener('keydown', handleKeyDown);
     return () => document.removeEventListener('keydown', handleKeyDown);
-  }, [selectedCourse]);
+  }, [selectedCourse, selectedPeer]);
 
   useEffect(() => {
     const timer = setTimeout(() => setDebouncedQuery(query.trim()), 300);
@@ -200,10 +229,7 @@ export default function CoursePage({
     [courses, myCourseIds]
   );
 
-  const { startCellMap, coveredCells } = useMemo(
-    () => buildTimetableGrid(myCourses),
-    [myCourses]
-  );
+  const blocksByDay = useMemo(() => buildBlocksByDay(myCourses), [myCourses]);
 
   const searchResults = courses.filter((c) => {
     if (!debouncedQuery) return true;
@@ -217,8 +243,22 @@ export default function CoursePage({
 
   const duplicateHint =
     form.course_code.trim().length >= 4
-      ? courses.find((c) => c.course_code.includes(form.course_code.trim()))
+      ? courses.find((c) => String(c.course_code || '').includes(form.course_code.trim()))
       : null;
+
+  const handleOpenCourseSheet = (course) => {
+    setSelectedCourse(course);
+    setMembersExpanded(false);
+    setSelectedPeer(null);
+    setMatchNotice(null);
+  };
+
+  const handleCloseCourseSheet = () => {
+    setSelectedCourse(null);
+    setMembersExpanded(false);
+    setSelectedPeer(null);
+    setMatchNotice(null);
+  };
 
   const handleEnroll = async (courseId) => {
     setSubmitting(true);
@@ -269,20 +309,63 @@ export default function CoursePage({
     }
   };
 
-  const handleLikePeer = async (targetUserId) => {
+  const getPeerStatus = (peer) => {
+    if (!peer) return 'none';
+    const peerId = peer.user_id || peer.id;
+    return resolveRelationStatus(peer, {
+      isPending: sentRequestIds.includes(peerId),
+    });
+  };
+
+  const handleLikePeer = async (targetUserId, peerObj) => {
+    const peer = peerObj || selectedPeer;
     setLikeSubmitting(true);
     try {
       const res = await track1Repo.sendCardLike(currentUser.user_id, targetUserId);
-      setFeedback({
-        type: res.ok ? 'success' : 'error',
-        text: res.ok ? res.message : res.error || '操作失敗',
-      });
-      if (res.ok) await fetchSelectedMembers();
-    } catch (err) {
-      setFeedback({ type: 'error', text: err.message || '操作失敗，請稍後再試。' });
+      if (!res?.ok) return res;
+
+      const isMutualMatch = Boolean(
+        res.matched === true ||
+          res.status === 'matched' ||
+          res.match?.status === 'matched'
+      );
+
+      if (isMutualMatch) {
+        setMatchNotice({
+          peerName: peer?.nickname || peer?.name || '同學',
+          text: '你們現在可以開始聊天了',
+        });
+      } else {
+        setMatchNotice(null);
+        const idStr = String(targetUserId);
+        setSentRequestIds((prev) => {
+          if (prev.map(String).includes(idStr)) return prev;
+          const next = [...prev, idStr];
+          saveSentRequests(next);
+          return next;
+        });
+      }
+
+      await fetchSelectedMembers();
+      return res;
     } finally {
       setLikeSubmitting(false);
     }
+  };
+
+  const handleSwipeStart = (clientY) => {
+    dragStartYRef.current = clientY;
+  };
+
+  const handleSwipeEnd = (clientY) => {
+    if (dragStartYRef.current == null) return;
+    const deltaY = dragStartYRef.current - clientY;
+    if (deltaY > 30) {
+      setMembersExpanded(true);
+    } else if (deltaY < -35) {
+      setMembersExpanded(false);
+    }
+    dragStartYRef.current = null;
   };
 
   if (loading) {
@@ -294,7 +377,7 @@ export default function CoursePage({
   }
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-2.5 pb-4">
       {loadError && (
         <div className="p-3 rounded-xl text-xs bg-rose-50 border border-rose-200 text-rose-800 flex items-center justify-between">
           <span>{loadError}</span>
@@ -303,6 +386,28 @@ export default function CoursePage({
           </button>
         </div>
       )}
+
+      {/* 1. 頁首與「+ 加課 / 完成」按鈕 */}
+      <header className="rounded-2xl border border-slate-200 bg-white px-3.5 py-3">
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <h1 className="text-base font-bold text-slate-900">課伴週課表</h1>
+            <p className="text-[11px] text-slate-500">
+              115-1 整週總覽（{myCourses.length} 門）· 點選課程開啟資訊卡
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setShowAddDrawer((v) => !v);
+              setFeedback(null);
+            }}
+            className="rounded-full bg-slate-900 px-3.5 py-1.5 text-xs font-semibold text-white active:scale-95 transition shrink-0"
+          >
+            {showAddDrawer ? '完成' : '+ 加課'}
+          </button>
+        </div>
+      </header>
 
       {feedback && (
         <div
@@ -321,375 +426,453 @@ export default function CoursePage({
         </div>
       )}
 
-      {/* 1. 固定寬度表格課表（完全貼合手機寬，08:00 - 21:00 每小時一格） */}
-      <section className={`bg-white border border-stone-200 rounded-2xl ${isMobileLayout ? 'p-2.5' : 'p-5'}`}>
-        <div className="flex items-center justify-between gap-2 mb-2.5 px-0.5">
-          <h2 className="text-xs sm:text-sm font-semibold text-slate-900 flex items-center gap-1.5">
-            <Calendar className="w-4 h-4 text-slate-500" />
-            我的 115-1 課表（{myCourses.length} 門）
-          </h2>
-          <span className="text-[10px] sm:text-[11px] text-slate-400">
-            08:00–21:00 · 點課程看詳情
-          </span>
-        </div>
-
-        <table className="w-full table-fixed border-collapse text-xs">
-          <thead>
-            <tr className="bg-stone-50 text-slate-500">
-              <th className={`${isMobileLayout ? 'w-11 text-[10px]' : 'w-20 text-xs'} py-1.5 border border-stone-200 font-medium text-center`}>
-                時間
-              </th>
-              {DAYS.map((d) => (
-                <th
-                  key={d.key}
-                  className="py-1.5 border border-stone-200 font-medium text-center text-[11px] sm:text-xs"
-                >
-                  {isMobileLayout ? d.label : d.fullLabel}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {PERIODS.map((p) => (
-              <tr key={p.num}>
-                <td
-                  className={`${
-                    isMobileLayout ? 'h-10 text-[9px] leading-tight' : 'h-11 text-[11px]'
-                  } border border-stone-200 bg-stone-50/70 text-center align-middle px-0.5 font-mono text-slate-500`}
-                >
-                  {isMobileLayout ? (
-                    <>
-                      <div className="font-semibold text-slate-700">{p.start}</div>
-                      <div className="text-slate-400">{p.end}</div>
-                    </>
-                  ) : (
-                    <span>{p.range}</span>
-                  )}
-                </td>
-                {DAYS.map((d) => {
-                  const cellKey = `${d.key}_${p.num}`;
-                  if (coveredCells.has(cellKey)) return null;
-
-                  const block = startCellMap[cellKey];
-                  if (block) {
-                    return (
-                      <td
-                        key={cellKey}
-                        rowSpan={block.span}
-                        className="border border-stone-200 p-0.5 align-top"
-                      >
-                        <button
-                          type="button"
-                          onClick={() => setSelectedCourse(block.course)}
-                          className={`w-full h-full rounded-lg ${
-                            isMobileLayout ? 'p-1' : 'p-1.5'
-                          } text-left border shadow-sm hover:opacity-90 active:scale-[0.98] transition flex flex-col justify-between overflow-hidden ${block.colorClass}`}
-                        >
-                          <div
-                            className={`font-semibold leading-tight break-words ${
-                              isMobileLayout ? 'text-[10px] line-clamp-3' : 'text-xs line-clamp-2'
-                            }`}
-                          >
-                            {block.course.course_name}
-                          </div>
-                          {!isMobileLayout && (
-                            <div className="text-[10px] opacity-80 truncate mt-0.5">
-                              {block.course.professor} · {block.span}hr
-                            </div>
-                          )}
-                        </button>
-                      </td>
-                    );
-                  }
-
-                  return (
-                    <td
-                      key={cellKey}
-                      className={`${isMobileLayout ? 'h-10' : 'h-11'} border border-stone-200 bg-white/60`}
-                    />
-                  );
-                })}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-        {myCourses.length === 0 && (
-          <div className="mt-3 rounded-xl border border-dashed border-stone-300 bg-stone-50 px-3 py-3 text-center text-xs text-slate-500">
-            課表還是空的。從下方搜尋課程加入，或建立一門課，加入後時段會自動填入。
-          </div>
-        )}
-      </section>
-
-      {/* 2. 防抖搜尋與隨需加課 */}
-      <section className={`bg-white border border-stone-200 rounded-2xl ${isMobileLayout ? 'p-3.5' : 'p-5'}`}>
-        <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-          <div>
-            <h2 className="text-sm font-semibold text-slate-900">智慧搜尋與隨需加課</h2>
-            <p className="text-[11px] text-slate-500">
-              300ms 防抖搜尋與衝堂互斥防呆（08:00–21:00）
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={() => setShowCreate(!showCreate)}
-            className="px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg hover:bg-stone-100 flex items-center gap-1"
-          >
-            <Plus className="w-3.5 h-3.5" /> {showCreate ? '關閉表單' : '隨需建課'}
-          </button>
-        </div>
-
-        <div className="relative mb-3">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
-          <input
-            type="text"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="輸入課程名稱、課碼或教授姓氏..."
-            className="w-full pl-9 pr-3 py-2 text-xs sm:text-sm border border-stone-300 rounded-lg focus:outline-none focus:border-slate-700"
-          />
-        </div>
-
-        {showCreate && (
-          <form
-            onSubmit={handleCreate}
-            className="mb-4 p-3.5 bg-stone-50 border border-stone-200 rounded-xl space-y-3"
-          >
-            <div className="text-xs font-semibold text-slate-700">
-              隨需建立新課程（勾選固定節次自動填滿課表）
+      {/* 2. 可展開／收回的加課與隨需建課抽屜 */}
+      {showAddDrawer && (
+        <section className="rounded-2xl border border-indigo-200 bg-indigo-50/60 p-3.5 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <h2 className="text-xs font-bold text-indigo-950">智慧搜尋與隨需加課</h2>
+              <p className="text-[11px] text-indigo-700/80">
+                300ms 防抖搜尋與衝堂互斥防呆（08:00–21:00）
+              </p>
             </div>
-            <div className="grid sm:grid-cols-3 gap-2">
-              <input
-                placeholder="課程代碼（如 306099001）"
-                value={form.course_code}
-                onChange={(e) => setForm({ ...form, course_code: e.target.value })}
-                className="px-3 py-2 text-xs bg-white border border-stone-300 rounded-lg"
-              />
-              <input
-                placeholder="課程名稱"
-                value={form.course_name}
-                onChange={(e) => setForm({ ...form, course_name: e.target.value })}
-                className="px-3 py-2 text-xs bg-white border border-stone-300 rounded-lg"
-              />
-              <input
-                placeholder="授課教師"
-                value={form.professor}
-                onChange={(e) => setForm({ ...form, professor: e.target.value })}
-                className="px-3 py-2 text-xs bg-white border border-stone-300 rounded-lg"
-              />
-            </div>
+            <button
+              type="button"
+              onClick={() => setShowCreate((v) => !v)}
+              className="px-2.5 py-1 text-[11px] font-semibold bg-white border border-indigo-200 text-indigo-700 rounded-lg hover:bg-indigo-50 flex items-center gap-1 shrink-0"
+            >
+              <Plus className="w-3.5 h-3.5" /> {showCreate ? '收起表單' : '隨需建課'}
+            </button>
+          </div>
 
-            {duplicateHint && (
-              <div className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg p-2">
-                系統已有相似課程：「{duplicateHint.course_name}（{duplicateHint.course_code}）」，建議直接加入。
+          <div className="relative">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+            <input
+              type="text"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="輸入課程名稱、課碼或教授姓氏..."
+              className="w-full pl-9 pr-3 py-2 text-xs bg-white border border-indigo-200 rounded-xl focus:outline-none focus:border-indigo-600"
+            />
+          </div>
+
+          {showCreate && (
+            <form
+              onSubmit={handleCreate}
+              className="p-3 bg-white border border-indigo-200/80 rounded-xl space-y-2.5"
+            >
+              <div className="text-xs font-semibold text-slate-800">
+                隨需建立新課程（勾選節次自動填入課表）
               </div>
-            )}
-
-            <div className="space-y-2">
-              <div className="flex items-center justify-between flex-wrap gap-1.5">
-                <span className="text-[11px] text-slate-500">選擇星期與時段（08:00–21:00）：</span>
-                <div className="flex gap-1">
-                  {DAYS.map((d) => (
-                    <button
-                      type="button"
-                      key={d.key}
-                      onClick={() => setCreateDayFilter(d.key)}
-                      className={`px-2 py-0.5 text-[11px] rounded-md border ${
-                        createDayFilter === d.key
-                          ? 'bg-slate-800 text-white border-slate-800'
-                          : 'bg-white text-slate-600 border-stone-300'
-                      }`}
-                    >
-                      {d.fullLabel}
-                    </button>
-                  ))}
+              <div className="grid grid-cols-1 gap-2">
+                <input
+                  placeholder="課程代碼（如 306099001）"
+                  value={form.course_code}
+                  onChange={(e) => setForm({ ...form, course_code: e.target.value })}
+                  className="px-3 py-1.5 text-xs bg-slate-50 border border-stone-300 rounded-lg"
+                />
+                <div className="grid grid-cols-2 gap-2">
+                  <input
+                    placeholder="課程名稱"
+                    value={form.course_name}
+                    onChange={(e) => setForm({ ...form, course_name: e.target.value })}
+                    className="px-3 py-1.5 text-xs bg-slate-50 border border-stone-300 rounded-lg"
+                  />
+                  <input
+                    placeholder="授課教師"
+                    value={form.professor}
+                    onChange={(e) => setForm({ ...form, professor: e.target.value })}
+                    className="px-3 py-1.5 text-xs bg-slate-50 border border-stone-300 rounded-lg"
+                  />
                 </div>
               </div>
-              <div className="grid grid-cols-3 sm:grid-cols-4 gap-1.5">
-                {PERIODS.map((p) => {
-                  const slotId = `${createDayFilter}_${p.num}`;
-                  const selected = form.time_slots.includes(slotId);
-                  return (
-                    <button
-                      type="button"
-                      key={slotId}
-                      onClick={() => toggleSlot(slotId)}
-                      className={`px-2 py-1 text-[11px] font-mono rounded-md border transition text-center ${
-                        selected
-                          ? 'bg-slate-800 text-white border-slate-800'
-                          : 'bg-white text-slate-600 border-stone-300 hover:bg-stone-100'
-                      }`}
-                    >
-                      {p.range}
-                    </button>
-                  );
-                })}
-              </div>
-              {form.time_slots.length > 0 && (
-                <div className="text-[11px] text-slate-500">
-                  已選（共 {form.time_slots.length} 小時）：{formatSlots(form.time_slots)}
+
+              {duplicateHint && (
+                <div className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg p-2">
+                  系統已有相似課程：「{duplicateHint.course_name}（{duplicateHint.course_code}）」，建議直接加入。
                 </div>
               )}
-            </div>
 
-            <button
-              type="submit"
-              disabled={submitting}
-              className="px-4 py-2 text-xs bg-slate-800 text-white rounded-lg hover:bg-slate-700 disabled:opacity-50"
-            >
-              {submitting ? '檢查衝堂中...' : '建立課程並檢查衝堂'}
-            </button>
-          </form>
-        )}
-
-        {searchResults.length === 0 ? (
-          <div className="p-5 text-center text-xs text-slate-400 border border-dashed border-stone-200 rounded-xl">
-            查無符合「{debouncedQuery}」的課程，請點選右上角「隨需建課」。
-          </div>
-        ) : (
-          <div className="space-y-2">
-            {searchResults.map((c) => {
-              const enrolled = myCourseIds.includes(c.course_id);
-              return (
-                <div
-                  key={c.course_id}
-                  className="p-3 border border-stone-200 rounded-xl flex items-center justify-between gap-2.5 hover:border-stone-300 transition"
-                >
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1.5 flex-wrap">
-                      <span className="font-medium text-xs sm:text-sm text-slate-900">
-                        {c.course_name}
-                      </span>
-                      <span className="text-[10px] font-mono text-slate-400">{c.course_code}</span>
-                    </div>
-                    <div className="text-[11px] text-slate-500 mt-0.5 truncate">
-                      {c.professor} · {formatSlots(c.time_slots)}
-                    </div>
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between flex-wrap gap-1">
+                  <span className="text-[11px] text-slate-500">選擇星期與時段：</span>
+                  <div className="flex gap-1">
+                    {DAYS.map((d) => (
+                      <button
+                        type="button"
+                        key={d.key}
+                        onClick={() => setCreateDayFilter(d.key)}
+                        className={`px-2 py-0.5 text-[11px] rounded-md border ${
+                          createDayFilter === d.key
+                            ? 'bg-slate-900 text-white border-slate-900'
+                            : 'bg-white text-slate-600 border-stone-300'
+                        }`}
+                      >
+                        {d.fullLabel}
+                      </button>
+                    ))}
                   </div>
-                  {enrolled ? (
-                    <button
-                      type="button"
-                      onClick={() => setSelectedCourse(c)}
-                      className="text-xs text-slate-700 px-2.5 py-1.5 bg-stone-100 hover:bg-stone-200 rounded-lg shrink-0"
-                    >
-                      課堂資訊
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      disabled={submitting}
-                      onClick={() => handleEnroll(c.course_id)}
-                      className="px-2.5 py-1.5 text-xs border border-slate-800 text-slate-800 rounded-lg hover:bg-slate-800 hover:text-white disabled:opacity-50 transition shrink-0"
-                    >
-                      加入課表
-                    </button>
-                  )}
                 </div>
-              );
-            })}
+                <div className="grid grid-cols-3 gap-1.5">
+                  {PERIODS.map((p) => {
+                    const slotId = `${createDayFilter}_${p.num}`;
+                    const selected = form.time_slots.includes(slotId);
+                    return (
+                      <button
+                        type="button"
+                        key={slotId}
+                        onClick={() => toggleSlot(slotId)}
+                        className={`px-1.5 py-1 text-[10px] font-mono rounded-md border transition text-center ${
+                          selected
+                            ? 'bg-slate-900 text-white border-slate-900'
+                            : 'bg-white text-slate-600 border-stone-300 hover:bg-stone-100'
+                        }`}
+                      >
+                        {p.range}
+                      </button>
+                    );
+                  })}
+                </div>
+                {form.time_slots.length > 0 && (
+                  <div className="text-[11px] text-slate-500">
+                    已選（{form.time_slots.length}hr）：{formatSlots(form.time_slots)}
+                  </div>
+                )}
+              </div>
+
+              <button
+                type="submit"
+                disabled={submitting}
+                className="w-full py-2 text-xs font-semibold bg-slate-900 text-white rounded-xl hover:bg-slate-800 disabled:opacity-50"
+              >
+                {submitting ? '檢查衝堂中...' : '建立課程並加入課表'}
+              </button>
+            </form>
+          )}
+
+          {searchResults.length === 0 ? (
+            <div className="p-4 text-center text-xs text-slate-500 bg-white border border-dashed border-indigo-200 rounded-xl">
+              查無符合「{debouncedQuery}」的課程，請點選右上角「隨需建課」。
+            </div>
+          ) : (
+            <div className="max-h-56 overflow-y-auto space-y-2 pr-0.5">
+              {searchResults.map((c) => {
+                const enrolled = myCourseIds.includes(c.course_id);
+                return (
+                  <div
+                    key={c.course_id}
+                    className="p-2.5 bg-white border border-indigo-100 rounded-xl flex items-center justify-between gap-2"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="font-semibold text-xs text-slate-900">
+                          {c.course_name}
+                        </span>
+                        <span className="text-[10px] font-mono text-slate-400">
+                          {c.course_code}
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-slate-500 mt-0.5 truncate">
+                        {c.professor} · {formatSlots(c.time_slots)}
+                      </div>
+                    </div>
+                    {enrolled ? (
+                      <button
+                        type="button"
+                        onClick={() => handleOpenCourseSheet(c)}
+                        className="text-[11px] font-medium text-slate-700 px-2.5 py-1.5 bg-stone-100 hover:bg-stone-200 rounded-lg shrink-0"
+                      >
+                        資訊卡
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={submitting}
+                        onClick={() => handleEnroll(c.course_id)}
+                        className="px-2.5 py-1.5 text-[11px] font-semibold bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 disabled:opacity-50 shrink-0"
+                      >
+                        加入
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* 3. 整週課表總覽（週一至週五並排，08:00–21:00） */}
+      <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
+        <div className="grid grid-cols-[42px_repeat(5,minmax(0,1fr))] border-b border-slate-200 bg-slate-50 text-center text-[11px] font-semibold text-slate-600">
+          <div className="py-2 text-[10px] text-slate-400">時間</div>
+          {DAYS.map((d) => (
+            <div key={d.key} className="border-l border-slate-200 py-2">
+              {d.fullLabel}
+            </div>
+          ))}
+        </div>
+
+        <div
+          className="grid grid-cols-[42px_repeat(5,minmax(0,1fr))]"
+          style={{ height: `${PERIODS.length * HOUR_HEIGHT}px` }}
+        >
+          {/* 左側時間欄 */}
+          <div className="relative bg-slate-50/60">
+            {PERIODS.map((p, idx) => (
+              <div
+                key={p.num}
+                style={{ top: `${idx * HOUR_HEIGHT}px`, height: `${HOUR_HEIGHT}px` }}
+                className="absolute inset-x-0 flex items-start justify-center border-b border-slate-100 pt-1 font-mono text-[10px] text-slate-400"
+              >
+                {p.start}
+              </div>
+            ))}
           </div>
-        )}
+
+          {/* 週一到週五欄位 */}
+          {DAYS.map((d) => (
+            <div key={d.key} className="relative border-l border-slate-200">
+              {PERIODS.map((p, idx) => (
+                <div
+                  key={p.num}
+                  style={{ top: `${idx * HOUR_HEIGHT}px`, height: `${HOUR_HEIGHT}px` }}
+                  className="absolute inset-x-0 border-b border-slate-100"
+                />
+              ))}
+
+              {(blocksByDay[d.key] || []).map((block) => (
+                <button
+                  key={block.key}
+                  type="button"
+                  onClick={() => handleOpenCourseSheet(block.course)}
+                  style={{
+                    top: `${block.topPx + 1}px`,
+                    height: `${block.heightPx}px`,
+                  }}
+                  className={`absolute inset-x-0.5 z-10 flex flex-col justify-between overflow-hidden rounded-lg border p-1 text-left shadow-xs transition active:scale-[0.97] ${block.colorClass}`}
+                >
+                  <div className="line-clamp-3 text-[10px] font-bold leading-tight break-words">
+                    {block.course.course_name}
+                  </div>
+                  {block.course.professor && (
+                    <div className="truncate text-[9px] opacity-75">
+                      {block.course.professor}
+                    </div>
+                  )}
+                </button>
+              ))}
+            </div>
+          ))}
+        </div>
       </section>
 
-      {/* 3. 課堂資訊卡 Modal */}
+      {/* 4. 課堂資訊卡（底部上滑抽屜：課堂資訊 → 上滑查看成員 → 最下方固定進入討論串） */}
       {selectedCourse && (
         <div
           role="presentation"
-          className="fixed inset-0 bg-slate-900/45 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4"
-          onClick={() => setSelectedCourse(null)}
+          className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/45"
+          onClick={handleCloseCourseSheet}
         >
           <div
             role="dialog"
             aria-modal="true"
             aria-labelledby="course-info-title"
-            className="bg-white w-full sm:max-w-lg rounded-t-2xl sm:rounded-2xl p-5 space-y-4 shadow-xl max-h-[82vh] overflow-y-auto"
             onClick={(e) => e.stopPropagation()}
+            onTouchStart={(e) => handleSwipeStart(e.touches[0].clientY)}
+            onTouchEnd={(e) => handleSwipeEnd(e.changedTouches[0].clientY)}
+            onPointerDown={(e) => handleSwipeStart(e.clientY)}
+            onPointerUp={(e) => handleSwipeEnd(e.clientY)}
+            className={`flex w-full max-w-md flex-col rounded-t-3xl bg-white shadow-2xl transition-all duration-300 ${
+              membersExpanded ? 'max-h-[88vh]' : 'max-h-[62vh]'
+            }`}
           >
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <span className="text-[11px] font-mono px-2 py-0.5 bg-stone-100 text-slate-500 rounded">
-                  {selectedCourse.course_code}
-                </span>
-                <h3 id="course-info-title" className="text-base sm:text-lg font-semibold text-slate-900 mt-1">
-                  {selectedCourse.course_name}
-                </h3>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  {selectedCourse.professor} · {formatSlots(selectedCourse.time_slots)}
-                </p>
+            {/* 頂部把手與課堂名稱 */}
+            <div className="px-4 pt-3 pb-3 border-b border-slate-100">
+              <div className="mx-auto mb-2.5 h-1.5 w-10 rounded-full bg-slate-300" />
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <div className="flex items-center gap-1.5">
+                    <span className="rounded-md bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold text-indigo-700">
+                      課堂資訊卡
+                    </span>
+                    {selectedCourse.course_code && (
+                      <span className="font-mono text-[11px] text-slate-400">
+                        #{selectedCourse.course_code}
+                      </span>
+                    )}
+                  </div>
+                  <h3 id="course-info-title" className="mt-1.5 text-lg font-bold text-slate-900">
+                    {selectedCourse.course_name}
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleCloseCourseSheet}
+                  className="rounded-full bg-slate-100 p-1.5 text-slate-500 hover:text-slate-800"
+                >
+                  <X className="w-4 h-4" />
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={() => setSelectedCourse(null)}
-                className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg hover:bg-stone-100"
-              >
-                <X className="w-4 h-4" />
-              </button>
             </div>
 
-            <button
-              type="button"
-              onClick={() => {
-                const targetId = selectedCourse.course_id;
-                setSelectedCourse(null);
-                onOpenThread(targetId);
-              }}
-              className="w-full p-3.5 bg-slate-800 text-white rounded-xl hover:bg-slate-700 transition flex items-center justify-between"
-            >
-              <div className="flex items-center gap-3 text-left">
-                <div className="w-9 h-9 rounded-lg bg-white/10 flex items-center justify-center shrink-0">
-                  <MessageSquare className="w-4 h-4" />
+            {/* 中段內容：課堂資訊 + 上滑查看課堂成員 */}
+            <div className="flex-1 overflow-y-auto px-4 py-3 space-y-3">
+              <div className="space-y-2 rounded-2xl border border-slate-200 bg-slate-50 p-3.5 text-xs text-slate-700">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-slate-400 shrink-0">授課教師</span>
+                  <span className="font-medium text-slate-900 text-right">
+                    {selectedCourse.professor || '未填寫'}
+                  </span>
                 </div>
-                <div>
-                  <div className="text-sm font-medium">進入課堂匿名討論串</div>
-                  <div className="text-[11px] text-slate-300">
-                    單串動態 UUID 安心問課業、發起雙盲邀請
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-slate-400 shrink-0">上課時間</span>
+                  <span className="font-medium text-slate-900 text-right">
+                    {formatSlots(selectedCourse.time_slots) || '未填寫'}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-slate-400 shrink-0">課程代碼</span>
+                  <span className="font-mono font-medium text-slate-900">
+                    {selectedCourse.course_code || '未提供'}
+                  </span>
+                </div>
+              </div>
+
+              {/* 中間觸發條：上滑查看課堂成員 */}
+              <button
+                type="button"
+                onClick={() => setMembersExpanded((v) => !v)}
+                className="w-full rounded-2xl border border-dashed border-indigo-200 bg-indigo-50/60 py-2.5 px-3 flex items-center justify-center gap-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-50 transition"
+              >
+                {membersExpanded ? (
+                  <>
+                    <ChevronDown className="w-4 h-4" />
+                    <span>收合課堂成員名單（{courseMembers.length} 位同學）</span>
+                  </>
+                ) : (
+                  <>
+                    <ChevronUp className="w-4 h-4 animate-bounce" />
+                    <span>上滑查看課堂成員（{courseMembers.length}）</span>
+                  </>
+                )}
+              </button>
+
+              {matchNotice && (
+                <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-3.5 space-y-2">
+                  <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-800">
+                    <Sparkles className="w-4 h-4 shrink-0" />
+                    <span>與 {matchNotice.peerName} 配對成功！</span>
                   </div>
-                </div>
-              </div>
-              <ChevronRight className="w-4 h-4 text-slate-300 shrink-0" />
-            </button>
-
-            <div className="space-y-2">
-              <div className="flex items-center justify-between">
-                <h4 className="text-xs font-semibold text-slate-700 flex items-center gap-1.5">
-                  <Users className="w-3.5 h-3.5 text-slate-500" />
-                  課堂成員（{courseMembers.length} 位同學）
-                </h4>
-                <span className="text-[11px] text-slate-400">點擊頭像查看簡介與互讚</span>
-              </div>
-
-              {membersLoading ? (
-                <div className="py-5 text-center text-xs text-slate-400">載入課堂成員中...</div>
-              ) : courseMembers.length === 0 ? (
-                <div className="py-5 text-center text-xs text-slate-400 bg-stone-50 rounded-xl border border-stone-200/70">
-                  目前還沒有其他同學加入這門課的課表。
-                </div>
-              ) : (
-                <div className={`grid ${isMobileLayout ? 'grid-cols-1' : 'sm:grid-cols-2'} gap-2`}>
-                  {courseMembers.map((peer) => (
-                    <CompactMemberCard
-                      key={peer.user_id}
-                      peer={peer}
-                      onClick={() => setSelectedPeer(peer)}
-                    />
-                  ))}
+                  <p className="text-xs text-emerald-700 font-medium">{matchNotice.text}</p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      handleCloseCourseSheet();
+                      onGoToMatches?.();
+                    }}
+                    className="w-full rounded-xl bg-emerald-700 py-2 text-xs font-semibold text-white hover:bg-emerald-600 transition"
+                  >
+                    立即前往聊天室
+                  </button>
                 </div>
               )}
+
+              {/* 上滑後展開的成員名單 */}
+              {membersExpanded && (
+                <div className="space-y-2 pt-1">
+                  {membersLoading ? (
+                    <div className="py-6 text-center text-xs text-slate-400">
+                      載入課堂成員中...
+                    </div>
+                  ) : courseMembers.length === 0 ? (
+                    <div className="rounded-xl bg-stone-50 py-6 text-center text-xs text-slate-400">
+                      目前還沒有其他同學加入這門課的課表。
+                    </div>
+                  ) : (
+                    courseMembers.map((peer) => {
+                      const peerId = peer.user_id || peer.id;
+                      const displayName = peer.nickname || peer.name || '同學';
+                      const avatarSrc = peer.avatar_url || peer.avatar;
+                      const status = getPeerStatus(peer);
+
+                      return (
+                        <button
+                          key={peerId}
+                          type="button"
+                          onClick={() => setSelectedPeer(peer)}
+                          className="flex w-full items-center gap-3 rounded-2xl border border-slate-200 bg-white p-3 text-left hover:border-slate-300 active:bg-slate-50 transition"
+                        >
+                          {avatarSrc ? (
+                            <img
+                              src={avatarSrc}
+                              alt={displayName}
+                              className="h-11 w-11 shrink-0 rounded-xl object-cover border border-stone-200"
+                            />
+                          ) : (
+                            <div
+                              className={`h-11 w-11 shrink-0 rounded-xl flex items-center justify-center text-sm font-bold ${getAvatarColor(
+                                displayName
+                              )}`}
+                            >
+                              {displayName.slice(0, 1)}
+                            </div>
+                          )}
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className="truncate text-sm font-semibold text-slate-900">
+                                {displayName}
+                              </span>
+                              {status === 'matched' && (
+                                <span className="text-[10px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-full px-2 py-0.5">
+                                  已認識
+                                </span>
+                              )}
+                              {status === 'pending' && (
+                                <span className="text-[10px] font-semibold text-amber-700 bg-amber-50 border border-amber-200 rounded-full px-2 py-0.5">
+                                  已傳送申請
+                                </span>
+                              )}
+                            </div>
+                            <div className="truncate text-xs text-slate-400">
+                              {peer.department || '系級未填寫'}
+                            </div>
+                          </div>
+                          <span className="text-xs text-slate-400">›</span>
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* 最下方固定按鈕：直接進入該課堂討論串 */}
+            <div className="border-t border-slate-100 bg-white px-4 py-3">
+              <button
+                type="button"
+                onClick={() => {
+                  const targetId = selectedCourse.course_id;
+                  handleCloseCourseSheet();
+                  onOpenThread?.(targetId);
+                }}
+                className="w-full rounded-xl bg-slate-900 py-3 text-xs font-semibold text-white hover:bg-slate-800 active:scale-[0.99] transition flex items-center justify-center gap-1.5"
+              >
+                <MessageSquare className="w-4 h-4" />
+                <span>進入「{selectedCourse.course_name}」課堂討論串</span>
+              </button>
             </div>
           </div>
         </div>
       )}
 
-      {/* 4. 個人詳情彈窗 */}
+      {/* 5. 螢幕正中央個人資料卡（點擊頭像觸發） */}
       <MemberDetailModal
         peer={selectedPeer}
+        relationStatus={getPeerStatus(selectedPeer)}
         submitting={likeSubmitting}
         onClose={() => setSelectedPeer(null)}
         onLike={handleLikePeer}
-        onGoToMatches={() => {
-          setSelectedPeer(null);
-          setSelectedCourse(null);
-          onGoToMatches();
-        }}
       />
     </div>
   );

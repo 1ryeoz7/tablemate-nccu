@@ -1,5 +1,7 @@
-﻿import React, { useEffect } from "react";
-import { Heart, X } from "lucide-react";
+﻿import React, { useEffect, useState } from "react";
+import { Heart, X, Check, Clock, Copy, CheckCheck } from "lucide-react";
+
+const SENT_REQUESTS_KEY = "tablemate_sent_requests_v1";
 
 const AVATAR_COLORS = [
   "bg-amber-700 text-white",
@@ -10,6 +12,29 @@ const AVATAR_COLORS = [
   "bg-sky-700 text-white",
 ];
 
+function getStoredPendingIds() {
+  try {
+    const raw = localStorage.getItem(SENT_REQUESTS_KEY);
+    const list = raw ? JSON.parse(raw) : [];
+    return Array.isArray(list) ? list.map(String) : [];
+  } catch {
+    return [];
+  }
+}
+
+function addStoredPendingId(peerId) {
+  if (!peerId) return;
+  try {
+    const idStr = String(peerId);
+    const list = getStoredPendingIds();
+    if (!list.includes(idStr)) {
+      localStorage.setItem(SENT_REQUESTS_KEY, JSON.stringify([...list, idStr]));
+    }
+  } catch {
+    // 忽略瀏覽器儲存限制
+  }
+}
+
 export function getAvatarColor(name = "") {
   const str = String(name || "?");
   let hash = 0;
@@ -19,10 +44,7 @@ export function getAvatarColor(name = "") {
   return AVATAR_COLORS[Math.abs(hash) % AVATAR_COLORS.length];
 }
 
-export function resolveRelationStatus(
-  peer,
-  { isMatched = false, isPending = false } = {}
-) {
+export function resolveRelationStatus(peer, { isMatched = false, isPending = false } = {}) {
   if (
     isMatched ||
     peer?.is_matched ||
@@ -33,10 +55,17 @@ export function resolveRelationStatus(
     return "matched";
   }
 
+  const peerId = peer?.user_id || peer?.id;
+  const storedPending = peerId ? getStoredPendingIds().includes(String(peerId)) : false;
+
   if (
     isPending ||
-    peer?.is_pending ||
+    storedPending ||
+    peer?.i_liked ||
+    peer?.liked_by_me ||
+    peer?.has_liked ||
     peer?.match_status === "pending" ||
+    peer?.match_status === "sent" ||
     peer?.matchStatus === "pending" ||
     peer?.status === "pending"
   ) {
@@ -46,11 +75,41 @@ export function resolveRelationStatus(
   return "none";
 }
 
-export function CompactMemberCard({ peer, onClick }) {
+function RelationBadge({ status }) {
+  if (status === "matched") {
+    return (
+      <span className="inline-flex items-center gap-0.5 rounded-full bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 shrink-0">
+        <Check className="w-2.5 h-2.5" />
+        已認識
+      </span>
+    );
+  }
+  if (status === "pending") {
+    return (
+      <span className="inline-flex items-center gap-0.5 rounded-full bg-amber-50 border border-amber-200 px-2 py-0.5 text-[10px] font-semibold text-amber-700 shrink-0">
+        <Clock className="w-2.5 h-2.5" />
+        已申請
+      </span>
+    );
+  }
+  return (
+    <span className="inline-flex items-center rounded-full bg-stone-100 border border-stone-200 px-2 py-0.5 text-[10px] font-medium text-slate-500 shrink-0">
+      未認識
+    </span>
+  );
+}
+
+export function CompactMemberCard({
+  peer,
+  relationStatus,
+  showRelationBadge = false,
+  onClick,
+}) {
   if (!peer) return null;
   const displayName = peer.nickname || peer.name || "同課同學";
   const avatarSrc = peer.avatar_url || peer.avatar;
   const tags = peer.tags || peer.interest_tags || [];
+  const status = relationStatus || resolveRelationStatus(peer);
 
   return (
     <button
@@ -75,8 +134,13 @@ export function CompactMemberCard({ peer, onClick }) {
       )}
 
       <div className="min-w-0 flex-1">
-        <div className="truncate text-sm font-semibold text-slate-900">
-          {displayName}
+        <div className="flex items-center gap-1.5 flex-wrap">
+          <span className="truncate text-sm font-semibold text-slate-900">
+            {displayName}
+          </span>
+          {(showRelationBadge || relationStatus !== undefined) && (
+            <RelationBadge status={status} />
+          )}
         </div>
         <div className="truncate text-xs text-slate-400">
           {peer.department || "系級未填寫"}
@@ -102,23 +166,32 @@ export function CompactMemberCard({ peer, onClick }) {
 
 export default function MemberDetailModal({
   peer,
+  relationStatus,
   isMatched = false,
+  isPending = false,
   submitting = false,
   onClose,
   onLike,
 }) {
+  const [copiedKey, setCopiedKey] = useState("");
+  const [localSubmitting, setLocalSubmitting] = useState(false);
+  const [localStatus, setLocalStatus] = useState(null);
+
+  const peerId = peer?.user_id || peer?.id;
+
   useEffect(() => {
     if (!peer) return undefined;
+    setCopiedKey("");
+    setLocalStatus(null);
     const handleKeyDown = (e) => {
       if (e.key === "Escape") onClose?.();
     };
     document.addEventListener("keydown", handleKeyDown);
     return () => document.removeEventListener("keydown", handleKeyDown);
-  }, [peer, onClose]);
+  }, [peerId, onClose]);
 
   if (!peer) return null;
 
-  const peerId = peer.user_id || peer.id;
   const displayName = peer.nickname || peer.name || "同課同學";
   const avatarSrc = peer.avatar_url || peer.avatar;
   const tags =
@@ -128,13 +201,47 @@ export default function MemberDetailModal({
       ? peer.interest_tags
       : ["同課同學", "歡迎認識"];
 
-  const alreadyKnown = Boolean(
-    isMatched ||
-      peer.is_matched ||
-      peer.match_status === "matched" ||
-      peer.matchStatus === "matched" ||
-      peer.status === "matched"
-  );
+  const baseStatus =
+    relationStatus || resolveRelationStatus(peer, { isMatched, isPending });
+  const status = baseStatus === "matched" ? "matched" : localStatus || baseStatus;
+  const isBusy = submitting || localSubmitting;
+
+  const handleLikeClick = async () => {
+    if (!onLike || isBusy) return;
+    setLocalSubmitting(true);
+    try {
+      const res = await onLike(peerId, peer);
+      if (res && res.ok === false) return;
+
+      const matchedNow = Boolean(
+        res?.matched === true ||
+          res?.status === "matched" ||
+          res?.match?.status === "matched"
+      );
+
+      if (matchedNow) {
+        setLocalStatus("matched");
+      } else {
+        addStoredPendingId(peerId);
+        setLocalStatus("pending");
+      }
+    } finally {
+      setLocalSubmitting(false);
+    }
+  };
+
+  const handleCopy = async (key, value) => {
+    if (!value) return;
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(value);
+      }
+    } catch {
+      // 忽略瀏覽器剪貼簿限制
+    }
+    setCopiedKey(key);
+    setTimeout(() => setCopiedKey(""), 1800);
+  };
 
   return (
     <div
@@ -146,9 +253,8 @@ export default function MemberDetailModal({
         role="dialog"
         aria-modal="true"
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-sm rounded-3xl bg-white p-5 shadow-2xl space-y-4"
+        className="w-full max-w-sm max-h-[88vh] overflow-y-auto rounded-3xl bg-white p-5 shadow-2xl space-y-4"
       >
-        {/* 上方大頭像區塊與右上角關閉按鈕 */}
         <div className="relative aspect-[4/3] w-full overflow-hidden rounded-2xl">
           {avatarSrc ? (
             <img
@@ -176,15 +282,16 @@ export default function MemberDetailModal({
           </button>
         </div>
 
-        {/* 姓名與系級 */}
-        <div>
-          <h3 className="text-lg font-bold text-slate-900">{displayName}</h3>
-          <p className="text-xs text-slate-400 mt-0.5">
-            {peer.department || "系級未填寫"}
-          </p>
+        <div className="flex items-start justify-between gap-2">
+          <div>
+            <h3 className="text-lg font-bold text-slate-900">{displayName}</h3>
+            <p className="text-xs text-slate-400 mt-0.5">
+              {peer.department || "系級未填寫"}
+            </p>
+          </div>
+          {status === "matched" && <RelationBadge status="matched" />}
         </div>
 
-        {/* 自我介紹 */}
         <div className="space-y-1.5">
           <div className="text-[11px] font-medium text-slate-400">自我介紹</div>
           <div className="rounded-2xl border border-stone-200/80 bg-stone-50 p-3.5 text-sm leading-relaxed text-slate-700">
@@ -192,7 +299,6 @@ export default function MemberDetailModal({
           </div>
         </div>
 
-        {/* 興趣與課程標籤 */}
         <div className="space-y-1.5">
           <div className="text-[11px] font-medium text-slate-400">
             興趣與課程標籤
@@ -209,21 +315,88 @@ export default function MemberDetailModal({
           </div>
         </div>
 
-        {/* 底部狀態：已認識顯示純文字，未認識顯示「互讚認識」按鈕 */}
+        {/* 底部狀態：已認識（顯示 LINE ID & Instagram） / 已申請 / 互讚認識 */}
         <div className="pt-1">
-          {alreadyKnown ? (
-            <div className="w-full py-2.5 text-center text-sm font-semibold text-slate-500">
-              已認識
+          {status === "matched" ? (
+            <div className="space-y-2">
+              <div className="text-[11px] font-medium text-slate-400">
+                已解鎖聯絡方式
+              </div>
+
+              <div className="p-2.5 rounded-xl border border-emerald-200 bg-emerald-50/60 flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="text-[10px] font-semibold text-emerald-700">
+                    LINE ID
+                  </div>
+                  <div className="text-xs font-mono font-medium text-slate-900 truncate">
+                    {peer.line_id || "未提供"}
+                  </div>
+                </div>
+                {peer.line_id && (
+                  <button
+                    type="button"
+                    onClick={() => handleCopy("line", peer.line_id)}
+                    className="px-2.5 py-1.5 text-[11px] bg-emerald-700 text-white rounded-lg hover:bg-emerald-600 flex items-center gap-1 shrink-0"
+                  >
+                    {copiedKey === "line" ? (
+                      <>
+                        <CheckCheck className="w-3.5 h-3.5" /> 已複製
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3.5 h-3.5" /> 複製
+                      </>
+                    )}
+                  </button>
+                )}
+              </div>
+
+              <div className="p-2.5 rounded-xl border border-stone-200 bg-stone-50 flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="text-[10px] font-semibold text-slate-500">
+                    Instagram
+                  </div>
+                  <div className="text-xs font-mono font-medium text-slate-900 truncate">
+                    {peer.ig_account || "未提供"}
+                  </div>
+                </div>
+                {peer.ig_account && (
+                  <button
+                    type="button"
+                    onClick={() => handleCopy("ig", peer.ig_account)}
+                    className="px-2.5 py-1.5 text-[11px] bg-slate-800 text-white rounded-lg hover:bg-slate-700 flex items-center gap-1 shrink-0"
+                  >
+                    {copiedKey === "ig" ? (
+                      <>
+                        <CheckCheck className="w-3.5 h-3.5" /> 已複製
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3.5 h-3.5" /> 複製
+                      </>
+                    )}
+                  </button>
+                )}
+              </div>
             </div>
+          ) : status === "pending" ? (
+            <button
+              type="button"
+              disabled
+              className="flex w-full items-center justify-center gap-1.5 rounded-2xl bg-stone-100 border border-stone-200 py-3 text-sm font-semibold text-slate-500 cursor-default"
+            >
+              <Clock className="w-4 h-4" />
+              <span>已申請</span>
+            </button>
           ) : (
             <button
               type="button"
-              disabled={submitting}
-              onClick={() => onLike?.(peerId, peer)}
+              disabled={isBusy}
+              onClick={handleLikeClick}
               className="flex w-full items-center justify-center gap-1.5 rounded-2xl bg-slate-900 py-3 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-50 active:scale-[0.99] transition"
             >
               <Heart className="w-4 h-4" />
-              <span>{submitting ? "處理中..." : "互讚認識"}</span>
+              <span>{isBusy ? "送出中..." : "互讚認識"}</span>
             </button>
           )}
         </div>
