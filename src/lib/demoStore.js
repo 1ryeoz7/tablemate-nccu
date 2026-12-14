@@ -1,6 +1,7 @@
 ﻿import { SENSITIVE_KEYWORDS } from '../config/keywords.js';
 
 const STORAGE_KEY = 'tablemate_nccu_db_v1';
+const LEGACY_COMMENTS_KEY = 'tablemate_thread_comments_v1';
 
 const DAY_DEFS = [
   { key: 'MON', short: '一' },
@@ -146,18 +147,64 @@ const INITIAL_DB = {
   matchesInvites: [],
   muteList: [],
   blockList: [],
+  messages: [],
+  postComments: [],
 };
 
 export function loadDB() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(INITIAL_DB));
-      return structuredClone(INITIAL_DB);
+    const parsed = raw ? JSON.parse(raw) : structuredClone(INITIAL_DB);
+    let changed = !raw;
+    if (!parsed.muteList) {
+      parsed.muteList = [];
+      changed = true;
     }
-    const parsed = JSON.parse(raw);
-    if (!parsed.muteList) parsed.muteList = [];
-    if (!parsed.blockList) parsed.blockList = [];
+    if (!parsed.blockList) {
+      parsed.blockList = [];
+      changed = true;
+    }
+    if (!Array.isArray(parsed.messages)) {
+      parsed.messages = [];
+      changed = true;
+    }
+
+    if (!Array.isArray(parsed.postComments)) {
+      parsed.postComments = [];
+      changed = true;
+      try {
+        const legacyRaw = localStorage.getItem(LEGACY_COMMENTS_KEY);
+        const legacyComments = legacyRaw ? JSON.parse(legacyRaw) : {};
+        Object.entries(legacyComments).forEach(([postId, comments]) => {
+          const post = parsed.posts.find((item) => item.post_id === postId);
+          if (!post || !Array.isArray(comments)) return;
+          comments.forEach((comment) => {
+            const token = getOrCreateToken(parsed, post.thread_id, comment.author_id);
+            parsed.postComments.push({
+              ...comment,
+              thread_id: post.thread_id,
+              token_id: token.token_id,
+              display_uuid: comment.display_uuid || token.display_uuid,
+            });
+          });
+        });
+        localStorage.removeItem(LEGACY_COMMENTS_KEY);
+      } catch {
+        parsed.postComments = [];
+      }
+    }
+
+    if (parsed.muteList.some((entry) => entry.owner_id || entry.target_id)) changed = true;
+    parsed.muteList = parsed.muteList.map((entry) => {
+      const { owner_id, target_id, ...rest } = entry;
+      return {
+        ...rest,
+        muter_id: entry.muter_id || owner_id,
+        muted_id: entry.muted_id || target_id,
+      };
+    });
+
+    if (changed) localStorage.setItem(STORAGE_KEY, JSON.stringify(parsed));
     return parsed;
   } catch {
     return structuredClone(INITIAL_DB);
@@ -342,6 +389,143 @@ export function reactToPost(postId, action) {
   saveDB(db);
 }
 
+export function getSameCourseClassmates(userId, courseId) {
+  if (!courseId) return [];
+  const db = loadDB();
+  const classmateIds = db.userCourses
+    .filter((entry) => entry.course_id === courseId && entry.user_id !== userId)
+    .map((entry) => entry.user_id);
+
+  return db.users
+    .filter((user) => classmateIds.includes(user.user_id))
+    .map((user) => {
+      const mute = db.muteList.find(
+        (entry) => entry.muter_id === userId && entry.muted_id === user.user_id
+      );
+      const pairMatches = db.matchesInvites.filter(
+        (match) =>
+          ((match.sender_id === userId && match.receiver_id === user.user_id) ||
+            (match.sender_id === user.user_id && match.receiver_id === userId)) &&
+          match.status !== 'declined'
+      );
+      const matched = pairMatches.find((match) => match.status === 'matched');
+      const pending = pairMatches.find((match) => match.status === 'pending');
+
+      return {
+        user_id: user.user_id,
+        nickname: user.nickname,
+        department: user.department,
+        avatar_url: user.avatar_url || '',
+        bio: user.bio || '',
+        interests: user.interests || [],
+        isMuted: Boolean(mute),
+        privateMemo: mute?.private_memo || '',
+        match_status: matched ? 'matched' : pending ? 'pending' : 'none',
+        is_matched: Boolean(matched),
+        i_liked: pairMatches.some(
+          (match) => match.sender_id === userId && match.status === 'pending'
+        ),
+        match_id: matched?.match_id || pending?.match_id || null,
+        line_id: matched ? user.line_id || '' : '',
+        ig_account: matched ? user.ig_account || '' : '',
+      };
+    });
+}
+
+export function getPostComments(userId, postId) {
+  const db = loadDB();
+  return db.postComments
+    .filter((comment) => comment.post_id === postId)
+    .map((comment) => {
+      const token = db.threadTokens.find((item) => item.token_id === comment.token_id);
+      return {
+        ...comment,
+        display_uuid: comment.display_uuid || token?.display_uuid || '匿名 #0000',
+        isMine: token?.user_id === userId,
+      };
+    });
+}
+
+export function createAnonymousComment(userId, postId, content) {
+  const db = loadDB();
+  const post = db.posts.find((item) => item.post_id === postId);
+  if (!post) return { ok: false, error: '找不到這則討論' };
+  if (!db.userCourses.some((item) => item.user_id === userId && item.course_id === post.course_id)) {
+    return { ok: false, error: '請先加入此課程再留言' };
+  }
+  const trimmedContent = String(content || '').trim();
+  if (!trimmedContent) return { ok: false, error: '留言內容不可空白' };
+
+  const token = getOrCreateToken(db, post.thread_id, userId);
+  const filtered = hasSensitiveWords(trimmedContent);
+  const comment = {
+    comment_id: `cmt_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    post_id: postId,
+    thread_id: post.thread_id,
+    token_id: token.token_id,
+    display_uuid: token.display_uuid,
+    content: maskSensitiveText(trimmedContent),
+    upvotes: 0,
+    downvotes: 0,
+    report_count: 0,
+    is_folded: false,
+    created_at: new Date().toISOString(),
+  };
+  db.postComments.push(comment);
+  saveDB(db);
+  return { ok: true, comment: { ...comment, isMine: true }, filtered };
+}
+
+export function reactToComment(commentId, action) {
+  const db = loadDB();
+  const comment = db.postComments.find((item) => item.comment_id === commentId);
+  if (!comment) return { ok: false, error: '找不到這則留言' };
+
+  if (action === 'upvote') comment.upvotes += 1;
+  else if (action === 'downvote') comment.downvotes += 1;
+  else if (action === 'report') comment.report_count += 1;
+  else return { ok: false, error: '無效的操作' };
+
+  if (comment.report_count >= 3 || comment.downvotes - comment.upvotes >= 5) {
+    comment.is_folded = true;
+  }
+  saveDB(db);
+  return { ok: true, comment };
+}
+
+export function getMatchMessages(matchId) {
+  const db = loadDB();
+  const match = db.matchesInvites.find(
+    (item) => item.match_id === matchId && item.status === 'matched'
+  );
+  if (!match) return [];
+  return db.messages.filter((message) => message.match_id === matchId);
+}
+
+export function sendMatchMessage(matchId, senderId, content) {
+  const db = loadDB();
+  const match = db.matchesInvites.find(
+    (item) =>
+      item.match_id === matchId &&
+      item.status === 'matched' &&
+      (item.sender_id === senderId || item.receiver_id === senderId)
+  );
+  if (!match) return { ok: false, error: '只有已配對成員可以傳送訊息' };
+
+  const trimmedContent = String(content || '').trim();
+  if (!trimmedContent) return { ok: false, error: '訊息內容不可空白' };
+  const message = {
+    message_id: `msg_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    match_id: matchId,
+    sender_id: senderId,
+    content: maskSensitiveText(trimmedContent),
+    created_at: new Date().toISOString(),
+  };
+  db.messages.push(message);
+  saveDB(db);
+  return { ok: true, message };
+}
+
 export function sendDoubleBlindInvite(senderId, targetTokenId) {
   const db = loadDB();
   const token = db.threadTokens.find((t) => t.token_id === targetTokenId);
@@ -360,7 +544,7 @@ export function sendDoubleBlindInvite(senderId, targetTokenId) {
 
   const mutes = db.muteList || [];
   const isMutedByTarget = mutes.some(
-    (b) => b.owner_id === token.user_id && b.target_id === senderId
+    (b) => b.muter_id === token.user_id && b.muted_id === senderId
   );
 
   db.matchesInvites.push({
@@ -370,6 +554,7 @@ export function sendDoubleBlindInvite(senderId, targetTokenId) {
     source_type: 'double_blind',
     status: 'pending',
     is_muted: isMutedByTarget,
+    target_token_id: targetTokenId,
     display_label: token.display_uuid,
     created_at: '剛剛',
   });
@@ -378,6 +563,62 @@ export function sendDoubleBlindInvite(senderId, targetTokenId) {
   return {
     ok: true,
     message: '雙盲邀請已送出！若對方同意，雙方將解鎖實名與 LINE / IG 聯絡方式。',
+  };
+}
+
+export function sendCardLike(userId, targetUserId) {
+  const db = loadDB();
+  if (userId === targetUserId) return { ok: false, error: '無法對自己按讚' };
+
+  const reverseInvite = db.matchesInvites.find(
+    (match) =>
+      match.sender_id === targetUserId &&
+      match.receiver_id === userId &&
+      match.status === 'pending'
+  );
+  if (reverseInvite) {
+    reverseInvite.status = 'matched';
+    reverseInvite.is_muted = false;
+    saveDB(db);
+    return {
+      ok: true,
+      matched: true,
+      status: 'matched',
+      match_id: reverseInvite.match_id,
+      message: '互讚成功！雙方已解鎖實名與 LINE / IG 聯絡方式，請前往「配對解鎖」查看。',
+    };
+  }
+
+  const alreadySent = db.matchesInvites.some(
+    (match) =>
+      match.sender_id === userId &&
+      match.receiver_id === targetUserId &&
+      match.status !== 'declined'
+  );
+  if (alreadySent) {
+    return { ok: false, error: '你已對這位同學送出過邀請或按讚。' };
+  }
+
+  const isMutedByTarget = db.muteList.some(
+    (entry) => entry.muter_id === targetUserId && entry.muted_id === userId
+  );
+  const invite = {
+    match_id: `m_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    sender_id: userId,
+    receiver_id: targetUserId,
+    source_type: 'card_like',
+    status: 'pending',
+    is_muted: isMutedByTarget,
+    created_at: new Date().toISOString(),
+  };
+  db.matchesInvites.push(invite);
+  saveDB(db);
+  return {
+    ok: true,
+    matched: false,
+    status: 'pending',
+    match_id: invite.match_id,
+    message: '已送出同課卡片好感！若對方也回讚，系統將自動解鎖彼此的 LINE / IG。',
   };
 }
 
@@ -394,13 +635,13 @@ export function muteUser(muterId, mutedId, memo = '') {
   const db = loadDB();
   if (!db.muteList) db.muteList = [];
   const cleanMemo = maskSensitiveText(memo.trim());
-  const exists = db.muteList.find((m) => m.owner_id === muterId && m.target_id === mutedId);
+  const exists = db.muteList.find((m) => m.muter_id === muterId && m.muted_id === mutedId);
   if (exists) {
     exists.private_memo = cleanMemo || exists.private_memo;
   } else {
     db.muteList.push({
-      owner_id: muterId,
-      target_id: mutedId,
+      muter_id: muterId,
+      muted_id: mutedId,
       private_memo: cleanMemo || '已加入靜音折疊',
     });
   }
@@ -415,7 +656,7 @@ export function muteUser(muterId, mutedId, memo = '') {
 export function unmuteUser(muterId, mutedId) {
   const db = loadDB();
   db.muteList = (db.muteList || []).filter(
-    (m) => !(m.owner_id === muterId && m.target_id === mutedId)
+    (m) => !(m.muter_id === muterId && m.muted_id === mutedId)
   );
   saveDB(db);
 }

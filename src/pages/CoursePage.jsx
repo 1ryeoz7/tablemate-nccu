@@ -39,7 +39,6 @@ const PERIODS = Array.from({ length: 13 }, (_, idx) => {
 });
 
 const HOUR_HEIGHT = 44;
-const SENT_REQUESTS_KEY = 'tablemate_sent_requests_v1';
 
 const ALL_SLOT_OPTIONS = DAYS.flatMap((d) =>
   PERIODS.map((p) => ({
@@ -108,23 +107,6 @@ function buildBlocksByDay(myCourses) {
   return grouped;
 }
 
-function loadSentRequests() {
-  try {
-    const raw = localStorage.getItem(SENT_REQUESTS_KEY);
-    return raw ? JSON.parse(raw) : [];
-  } catch {
-    return [];
-  }
-}
-
-function saveSentRequests(ids) {
-  try {
-    localStorage.setItem(SENT_REQUESTS_KEY, JSON.stringify(ids));
-  } catch {
-    // 忽略儲存限制
-  }
-}
-
 export default function CoursePage({
   currentUser,
   onOpenThread,
@@ -152,7 +134,6 @@ export default function CoursePage({
   const [membersLoading, setMembersLoading] = useState(false);
   const [selectedPeer, setSelectedPeer] = useState(null);
   const [likeSubmitting, setLikeSubmitting] = useState(false);
-  const [sentRequestIds, setSentRequestIds] = useState(() => loadSentRequests());
   const [matchNotice, setMatchNotice] = useState(null);
   const dragStartYRef = useRef(null);
 
@@ -311,10 +292,7 @@ export default function CoursePage({
 
   const getPeerStatus = (peer) => {
     if (!peer) return 'none';
-    const peerId = peer.user_id || peer.id;
-    return resolveRelationStatus(peer, {
-      isPending: sentRequestIds.includes(peerId),
-    });
+    return resolveRelationStatus(peer);
   };
 
   const handleLikePeer = async (targetUserId, peerObj) => {
@@ -334,16 +312,10 @@ export default function CoursePage({
         setMatchNotice({
           peerName: peer?.nickname || peer?.name || '同學',
           text: '你們現在可以開始聊天了',
+          matchId: res.match_id || res.match?.match_id || peer?.match_id || peer?.user_id,
         });
       } else {
         setMatchNotice(null);
-        const idStr = String(targetUserId);
-        setSentRequestIds((prev) => {
-          if (prev.map(String).includes(idStr)) return prev;
-          const next = [...prev, idStr];
-          saveSentRequests(next);
-          return next;
-        });
       }
 
       await fetchSelectedMembers();
@@ -769,7 +741,7 @@ export default function CoursePage({
                     type="button"
                     onClick={() => {
                       handleCloseCourseSheet();
-                      onGoToMatches?.();
+                      onGoToMatches?.(matchNotice.matchId);
                     }}
                     className="w-full rounded-xl bg-emerald-700 py-2 text-xs font-semibold text-white hover:bg-emerald-600 transition"
                   >
@@ -830,7 +802,7 @@ export default function CoursePage({
                               )}
                               {status === 'pending' && (
                                 <span className="text-[10px] font-semibold text-amber-700 bg-amber-50 border border-amber-200 rounded-full px-2 py-0.5">
-                                  已傳送申請
+                                  已申請
                                 </span>
                               )}
                             </div>
@@ -873,6 +845,10 @@ export default function CoursePage({
         submitting={likeSubmitting}
         onClose={() => setSelectedPeer(null)}
         onLike={handleLikePeer}
+        onGoToMatches={(matchId) => {
+          handleCloseCourseSheet();
+          onGoToMatches?.(matchId || selectedPeer?.match_id || selectedPeer?.user_id);
+        }}
       />
     </div>
   );

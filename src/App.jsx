@@ -30,7 +30,6 @@ import ChatPage from "./pages/ChatPage";
 const DAY_CODE_TO_NUM = { MON: 1, TUE: 2, WED: 3, THU: 4, FRI: 5 };
 const DAY_NUM_TO_CODE = { 1: "MON", 2: "TUE", 3: "WED", 4: "THU", 5: "FRI" };
 const DAY_NUM_TO_LABEL = { 1: "週一", 2: "週二", 3: "週三", 4: "週四", 5: "週五" };
-const CREATED_CHATS_KEY = "tablemate_created_chats_v1";
 const SENT_REQUESTS_KEY = "tablemate_sent_requests_v1";
 
 const DEMO_COURSES = [
@@ -228,12 +227,9 @@ export default function App() {
   const [sheetMatchNotice, setSheetMatchNotice] = useState(null);
   const dragStartYRef = useRef(null);
 
-  // 已傳送申請的對象 ID 與已配對聊天室
+  // 已申請對象 ID 與已配對聊天室
   const [sentRequestIds, setSentRequestIds] = useState(() =>
     loadJsonStorage(SENT_REQUESTS_KEY, [])
-  );
-  const [createdChats, setCreatedChats] = useState(() =>
-    loadJsonStorage(CREATED_CHATS_KEY, [])
   );
   const [activeChatId, setActiveChatId] = useState(null);
 
@@ -339,60 +335,38 @@ export default function App() {
     setSheetMatchNotice(null);
   };
 
-  const handleCreateChatForPeer = (peer) => {
+  const getMatchIdForPeer = (peer, matchedId) => {
     if (!peer) return null;
-    const peerId = peer.user_id || peer.id;
-    const matchId = `chat_${peerId}`;
-
-    const chatRecord = {
-      match_id: matchId,
-      peer: {
-        user_id: peerId,
-        nickname: peer.nickname || peer.name || "同課夥伴",
-        department: peer.department || "政大同學",
-        bio: peer.bio || "",
-        tags: peer.tags || peer.interest_tags || [],
-        avatar_url: peer.avatar_url || peer.avatar || "",
-        line_id: peer.line_id || "已解鎖，可於聊天室互換",
-        ig_account: peer.ig_account || "已解鎖，可於聊天室互換",
-      },
-      systemNotice: "你們現在可以開始聊天了",
-      created_at: new Date().toISOString(),
-    };
-
-    setCreatedChats((prev) => {
-      const exists = prev.some((c) => c.match_id === matchId || c.peer?.user_id === peerId);
-      const next = exists ? prev : [chatRecord, ...prev];
-      saveJsonStorage(CREATED_CHATS_KEY, next);
-      return next;
-    });
-
-    return matchId;
+    return matchedId || peer.match_id || peer.matchId || peer.user_id || peer.id || null;
   };
 
-  // 按下「互讚認識」：若雙方互讚則配對成功並建立聊天室；否則轉為「已傳送申請」
+  // 按下「互讚認識」：若雙方互讚則配對成功並建立聊天室，否則顯示「已申請」
   const handleFriendMemberFromSheet = async (memberId, memberObj) => {
     const member = memberObj || selectedSheetMember;
-    if (!member) return;
+    if (!member) return { ok: false, error: "找不到這位同學" };
 
     setSheetLikeSubmitting(true);
     try {
       let isMutualMatch = false;
+      let likeResult = { ok: false, error: "無法送出認識申請" };
 
       if (currentUser?.user_id && !String(memberId).startsWith("demo-")) {
-        const res = await track1Repo.sendCardLike(currentUser.user_id, memberId);
-        if (res?.ok) {
-          isMutualMatch = Boolean(
-            res.matched ||
-              res.status === "matched" ||
-              String(res.message || "").includes("配對") ||
-              String(res.message || "").includes("解鎖")
-          );
-        }
+        likeResult = await track1Repo.sendCardLike(currentUser.user_id, memberId);
+        if (!likeResult?.ok) return likeResult;
+        isMutualMatch = Boolean(
+          likeResult.matched ||
+            likeResult.status === "matched" ||
+            likeResult.match?.status === "matched"
+        );
+      } else {
+        likeResult = { ok: true, matched: false, status: "pending" };
       }
 
       if (isMutualMatch) {
-        const matchId = handleCreateChatForPeer(member);
+        const matchId = getMatchIdForPeer(
+          member,
+          likeResult.match_id || likeResult.match?.match_id
+        );
         setSheetMatchNotice({
           matchId,
           peerName: member.nickname || member.name,
@@ -401,6 +375,26 @@ export default function App() {
       } else {
         handleMarkRequestSent(memberId);
       }
+      if (currentUser?.user_id && infoSheetCourse?.course_id) {
+        try {
+          const refreshedMembers = await track1Repo.getSameCourseClassmates(
+            currentUser.user_id,
+            infoSheetCourse.course_id
+          );
+          setInfoSheetMembers(refreshedMembers);
+          setSelectedSheetMember(
+            refreshedMembers.find((item) => item.user_id === memberId) || member
+          );
+        } catch (err) {
+          if (isMutualMatch) {
+            setSheetMatchNotice((notice) => ({
+              ...notice,
+              text: `${notice?.text || "你們現在可以開始聊天了"}；聯絡資料更新失敗：${err.message}`,
+            }));
+          }
+        }
+      }
+      return likeResult;
     } finally {
       setSheetLikeSubmitting(false);
     }
@@ -442,9 +436,7 @@ export default function App() {
     resetDemo();
     setSelectedCourseId(null);
     setSelectedCourseMeta(null);
-    setCreatedChats([]);
     setSentRequestIds([]);
-    saveJsonStorage(CREATED_CHATS_KEY, []);
     saveJsonStorage(SENT_REQUESTS_KEY, []);
     setTab("courses");
   };
@@ -511,8 +503,8 @@ export default function App() {
 
       const savedCourse = {
         ...newCourse,
-        id: data?.course_id || newCourse.id,
-        course_id: data?.course_id || newCourse.id,
+        id: data?.course?.course_id || data?.course_id || newCourse.id,
+        course_id: data?.course?.course_id || data?.course_id || newCourse.id,
         time_slots: slots,
       };
       setAvailableCourses((prev) =>
@@ -547,9 +539,9 @@ export default function App() {
   const getMemberStatus = (member) => {
     if (!member) return "none";
     const mId = member.user_id || member.id;
-    const isMatched = createdChats.some((c) => c.peer?.user_id === mId);
-    const isPending = sentRequestIds.includes(mId);
-    return resolveRelationStatus(member, { isMatched, isPending });
+    const isPending =
+      member.match_status === undefined && sentRequestIds.includes(mId);
+    return resolveRelationStatus(member, { isPending });
   };
 
   const navItems = [
@@ -669,12 +661,11 @@ export default function App() {
           <CardMatchPage
             currentUser={currentUser}
             selectedCourseId={selectedCourseId}
-            createdChats={createdChats}
             sentRequestIds={sentRequestIds}
             onMarkRequestSent={handleMarkRequestSent}
             onSelectCourse={setSelectedCourseId}
             onOpenCourseInfo={handleOpenCourseInfo}
-            onMatchCreated={(peer) => handleCreateChatForPeer(peer)}
+            onMatchCreated={(peer, matchId) => getMatchIdForPeer(peer, matchId)}
             onGoToMatches={handleGoToMatches}
             onGoToCourses={() => setTab("courses")}
           />
@@ -682,9 +673,7 @@ export default function App() {
         {tab === "chat" && (
           <ChatPage
             currentUser={currentUser}
-            createdChats={createdChats}
             activeChatId={activeChatId}
-            onClearActiveChat={() => setActiveChatId(null)}
           />
         )}
       </main>
@@ -844,7 +833,7 @@ export default function App() {
                               )}
                               {status === "pending" && (
                                 <span className="text-[10px] font-semibold text-amber-700 bg-amber-50 border border-amber-200 rounded-full px-2 py-0.5">
-                                  已傳送申請
+                                  已申請
                                 </span>
                               )}
                             </div>
@@ -882,6 +871,11 @@ export default function App() {
         submitting={sheetLikeSubmitting}
         onClose={() => setSelectedSheetMember(null)}
         onLike={handleFriendMemberFromSheet}
+        onGoToMatches={(matchId) =>
+          handleJumpToCreatedChat(
+            matchId || selectedSheetMember?.match_id || selectedSheetMember?.user_id
+          )
+        }
       />
 
       <ProfileModal

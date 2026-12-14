@@ -18,10 +18,7 @@ import {
 import { track1Repo } from '../lib/track1Repo';
 import { useAuth } from '../context/AuthContext';
 import { detectCrisisAlert } from '../lib/safetyService';
-import { maskSensitiveText } from '../lib/demoStore';
 import SafetyAlertBanner from '../components/SafetyAlertBanner';
-
-const COMMENTS_STORAGE_KEY = 'tablemate_thread_comments_v1';
 
 function formatPostTime(val) {
   if (!val) return '';
@@ -32,32 +29,6 @@ function formatPostTime(val) {
     hour: '2-digit',
     minute: '2-digit',
   });
-}
-
-function loadSavedComments() {
-  try {
-    const raw = localStorage.getItem(COMMENTS_STORAGE_KEY);
-    return raw ? JSON.parse(raw) : {};
-  } catch {
-    return {};
-  }
-}
-
-function saveCommentsToStorage(map) {
-  try {
-    localStorage.setItem(COMMENTS_STORAGE_KEY, JSON.stringify(map));
-  } catch {
-    // 忽略儲存限制
-  }
-}
-
-function generateAnonCode() {
-  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-  let suffix = '';
-  for (let i = 0; i < 4; i += 1) {
-    suffix += chars[Math.floor(Math.random() * chars.length)];
-  }
-  return `匿名-${suffix}`;
 }
 
 export default function ThreadPage({
@@ -80,11 +51,10 @@ export default function ThreadPage({
   const [toast, setToast] = useState(null);
   const [submittedCrisisAlert, setSubmittedCrisisAlert] = useState(null);
 
-  const [commentsByPost, setCommentsByPost] = useState(() => loadSavedComments());
+  const [commentsByPost, setCommentsByPost] = useState({});
   const [commentDraftByPost, setCommentDraftByPost] = useState({});
 
   const [inviteSpeaker, setInviteSpeaker] = useState(null);
-  const [localSentInvites, setLocalSentInvites] = useState([]);
 
   const liveCrisisAlert = detectCrisisAlert(`${title} ${content}`);
   const activeCrisisAlert = liveCrisisAlert || submittedCrisisAlert;
@@ -160,13 +130,23 @@ export default function ThreadPage({
   const fetchPosts = useCallback(async () => {
     if (!resolvedCourseId) {
       setPosts([]);
+      setCommentsByPost({});
       return;
     }
     try {
       const data = await track1Repo.getCoursePosts(currentUser.user_id, resolvedCourseId);
       setPosts(data || []);
-    } catch {
+      const commentEntries = await Promise.all(
+        (data || []).map(async (post) => [
+          post.post_id,
+          await track1Repo.getPostComments(currentUser.user_id, post.post_id),
+        ])
+      );
+      setCommentsByPost(Object.fromEntries(commentEntries));
+    } catch (err) {
       setPosts([]);
+      setCommentsByPost({});
+      setToast({ type: 'err', text: err.message || '載入留言失敗，請稍後重試。' });
     }
   }, [currentUser.user_id, resolvedCourseId]);
 
@@ -207,58 +187,48 @@ export default function ThreadPage({
     }
   };
 
-  const handleAddComment = (postId) => {
+  const handleAddComment = async (postId) => {
     const raw = (commentDraftByPost[postId] || '').trim();
     if (!raw) return;
 
-    const masked = maskSensitiveText(raw);
-    const newComment = {
-      comment_id: `cmt_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-      post_id: postId,
-      author_id: currentUser.user_id,
-      display_uuid: generateAnonCode(),
-      token_id: null,
-      content: masked,
-      created_at: new Date().toISOString(),
-      upvotes: 0,
-      downvotes: 0,
-      report_count: 0,
-      is_folded: false,
-    };
+    try {
+      const res = await track1Repo.createAnonymousComment(
+        currentUser.user_id,
+        postId,
+        raw
+      );
+      if (!res?.ok) {
+        setToast({ type: 'err', text: res?.error || '留言失敗，請稍後重試。' });
+        return;
+      }
 
-    setCommentsByPost((prev) => {
-      const next = {
-        ...prev,
-        [postId]: [...(prev[postId] || []), newComment],
-      };
-      saveCommentsToStorage(next);
-      return next;
-    });
-
-    setCommentDraftByPost((prev) => ({ ...prev, [postId]: '' }));
-    if (masked !== raw) {
-      setToast({
-        type: 'ok',
-        text: '留言已送出，系統偵測到敏感字詞並已自動遮蔽為 ***。',
-      });
+      setCommentDraftByPost((prev) => ({ ...prev, [postId]: '' }));
+      await fetchPosts();
+      if (res.filtered) {
+        setToast({
+          type: 'ok',
+          text: '留言已送出，系統偵測到敏感字詞並已自動遮蔽為 ***。',
+        });
+      }
+    } catch (err) {
+      setToast({ type: 'err', text: err.message || '留言失敗，請稍後重試。' });
     }
   };
 
-  const handleReactComment = (postId, commentId, action) => {
-    setCommentsByPost((prev) => {
-      const list = prev[postId] || [];
-      const updated = list.map((cmt) => {
-        if (cmt.comment_id !== commentId) return cmt;
-        const upvotes = action === 'upvote' ? cmt.upvotes + 1 : cmt.upvotes;
-        const downvotes = action === 'downvote' ? cmt.downvotes + 1 : cmt.downvotes;
-        const report_count = action === 'report' ? cmt.report_count + 1 : cmt.report_count;
-        const is_folded = report_count >= 3 || downvotes - upvotes >= 5;
-        return { ...cmt, upvotes, downvotes, report_count, is_folded };
-      });
-      const next = { ...prev, [postId]: updated };
-      saveCommentsToStorage(next);
-      return next;
-    });
+  const handleReactComment = async (commentId, action) => {
+    try {
+      const res = await track1Repo.reactToComment(
+        commentId,
+        action
+      );
+      if (!res?.ok) {
+        setToast({ type: 'err', text: res?.error || '留言操作失敗，請稍後重試。' });
+        return;
+      }
+      await fetchPosts();
+    } catch (err) {
+      setToast({ type: 'err', text: err.message || '留言操作失敗，請稍後重試。' });
+    }
   };
 
   const handleSpeakerAvatarClick = ({ display_uuid, token_id, isMine, roleLabel }) => {
@@ -266,10 +236,17 @@ export default function ThreadPage({
       setToast({ type: 'ok', text: '這是你自己的匿名發言身分喔！' });
       return;
     }
+    if (!token_id) {
+      setToast({ type: 'err', text: '無法取得此匿名發言者的邀請識別，請重新載入頁面。' });
+      return;
+    }
     setInviteSpeaker({
       display_uuid: display_uuid || '匿名同學',
-      token_id: token_id || null,
+      token_id,
       roleLabel: roleLabel || '匿名發言人',
+      inviteStatus:
+        sentInvites.find((invite) => invite.token_id === token_id)?.status || null,
+      alreadySent: sentInvites.some((invite) => invite.token_id === token_id),
     });
   };
 
@@ -278,30 +255,17 @@ export default function ThreadPage({
     setSubmitting(true);
 
     try {
-      if (inviteSpeaker.token_id) {
-        const res = await track1Repo.sendDoubleBlindInvite(
-          currentUser.user_id,
-          inviteSpeaker.token_id
-        );
-        setToast({
-          type: res.ok ? 'ok' : 'err',
-          text: res.ok ? res.message : res.error || '送出邀請失敗',
-        });
-        if (res.ok) await fetchMeta();
-      } else {
-        setLocalSentInvites((prev) => [
-          {
-            match_id: `local_inv_${Date.now()}`,
-            display_label: `${inviteSpeaker.display_uuid}（${inviteSpeaker.roleLabel}）`,
-            status: 'pending',
-          },
-          ...prev,
-        ]);
-        setToast({
-          type: 'ok',
-          text: `已向 ${inviteSpeaker.display_uuid} 送出雙盲認識邀請！對方同意後將解鎖彼此聯絡方式。`,
-        });
-      }
+      const res = await track1Repo.sendDoubleBlindInvite(
+        currentUser.user_id,
+        inviteSpeaker.token_id
+      );
+      setToast({
+        type: res.ok ? 'ok' : 'err',
+        text: res.ok ? res.message : res.error || '送出邀請失敗',
+      });
+      if (res.ok) await fetchMeta();
+    } catch (err) {
+      setToast({ type: 'err', text: err.message || '送出邀請失敗' });
     } finally {
       setSubmitting(false);
       setInviteSpeaker(null);
@@ -376,7 +340,12 @@ export default function ThreadPage({
     );
   }
 
-  const allSentInvites = [...localSentInvites, ...sentInvites];
+  const allSentInvites = sentInvites;
+  const inviteStatusByToken = new Map(
+    allSentInvites
+      .filter((invite) => invite.token_id)
+      .map((invite) => [invite.token_id, invite.status])
+  );
 
   return (
     <div className="space-y-4">
@@ -493,6 +462,11 @@ export default function ThreadPage({
                         {post.isMine && (
                           <span className="text-[11px] text-slate-400">（你）</span>
                         )}
+                        {inviteStatusByToken.has(post.token_id) && (
+                          <span className="px-1.5 py-0.5 text-[10px] rounded-full border border-stone-300 text-slate-600">
+                            {inviteStatusByToken.get(post.token_id) === 'matched' ? '已認識' : '已申請'}
+                          </span>
+                        )}
                       </div>
                       <div className="text-[10px] text-slate-400 mt-0.5">
                         {formatPostTime(post.created_at)}
@@ -524,7 +498,7 @@ export default function ThreadPage({
                   ) : (
                     <div className="space-y-2">
                       {comments.map((cmt) => {
-                        const isMineComment = cmt.author_id === currentUser.user_id;
+                        const isMineComment = cmt.isMine;
                         const isFoldedView = cmt.is_folded && !revealedItems[cmt.comment_id];
                         const netDownvotes = cmt.downvotes - cmt.upvotes;
                         const cmtCrisisAlert = detectCrisisAlert(cmt.content || '');
@@ -557,6 +531,13 @@ export default function ThreadPage({
                                   </span>
                                   {isMineComment && (
                                     <span className="text-[10px] text-slate-400">（你）</span>
+                                  )}
+                                  {inviteStatusByToken.has(cmt.token_id) && (
+                                    <span className="px-1.5 py-0.5 text-[10px] rounded-full border border-stone-300 text-slate-600">
+                                      {inviteStatusByToken.get(cmt.token_id) === 'matched'
+                                        ? '已認識'
+                                        : '已申請'}
+                                    </span>
                                   )}
                                   <span className="text-[10px] text-slate-400">
                                     {formatPostTime(cmt.created_at)}
@@ -613,7 +594,7 @@ export default function ThreadPage({
                               <button
                                 type="button"
                                 onClick={() =>
-                                  handleReactComment(post.post_id, cmt.comment_id, 'upvote')
+                                  handleReactComment(cmt.comment_id, 'upvote')
                                 }
                                 className="flex items-center gap-1 hover:text-slate-900"
                               >
@@ -622,7 +603,7 @@ export default function ThreadPage({
                               <button
                                 type="button"
                                 onClick={() =>
-                                  handleReactComment(post.post_id, cmt.comment_id, 'downvote')
+                                  handleReactComment(cmt.comment_id, 'downvote')
                                 }
                                 className="flex items-center gap-1 hover:text-rose-700"
                               >
@@ -631,7 +612,7 @@ export default function ThreadPage({
                               <button
                                 type="button"
                                 onClick={() =>
-                                  handleReactComment(post.post_id, cmt.comment_id, 'report')
+                                  handleReactComment(cmt.comment_id, 'report')
                                 }
                                 className="flex items-center gap-1 hover:text-amber-700 ml-auto"
                               >
@@ -744,12 +725,18 @@ export default function ThreadPage({
               </button>
               <button
                 type="button"
-                disabled={submitting}
+                disabled={submitting || inviteSpeaker.alreadySent}
                 onClick={handleConfirmDoubleBlindInvite}
                 className="py-2 text-xs font-semibold bg-slate-900 text-white rounded-xl hover:bg-slate-800 disabled:opacity-50 flex items-center justify-center gap-1"
               >
                 <UserPlus className="w-3.5 h-3.5" />
-                {submitting ? '送出中...' : '送出雙盲認識'}
+                {submitting
+                  ? '送出中...'
+                  : inviteSpeaker.alreadySent
+                    ? inviteSpeaker.inviteStatus === 'matched'
+                      ? '已認識'
+                      : '已申請'
+                    : '送出雙盲認識'}
               </button>
             </div>
           </div>

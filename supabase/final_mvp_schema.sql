@@ -64,6 +64,23 @@ create table if not exists public.posts (
   created_at timestamptz default now()
 );
 
+-- 5a. 匿名討論留言
+create table if not exists public.post_comments (
+  comment_id uuid primary key default gen_random_uuid(),
+  post_id uuid not null references public.posts(post_id) on delete cascade,
+  thread_id uuid not null,
+  token_id uuid not null references public.thread_tokens(token_id),
+  content text not null,
+  upvotes int not null default 0,
+  downvotes int not null default 0,
+  report_count int not null default 0,
+  is_folded boolean not null default false,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists post_comments_post_created_idx
+  on public.post_comments(post_id, created_at);
+
 -- 6. 配對與雙盲邀請檔（含 is_muted 靜音折疊標記）
 create table if not exists public.matches_invites (
   match_id uuid primary key default gen_random_uuid(),
@@ -72,8 +89,25 @@ create table if not exists public.matches_invites (
   source_type text not null check (source_type in ('card_like', 'double_blind')),
   status text not null default 'pending' check (status in ('pending', 'matched', 'declined')),
   is_muted boolean not null default false,
+  target_token_id uuid references public.thread_tokens(token_id) on delete set null,
   created_at timestamptz default now()
 );
+
+alter table public.matches_invites
+  add column if not exists target_token_id uuid
+  references public.thread_tokens(token_id) on delete set null;
+
+-- 6a. 配對聊天室訊息
+create table if not exists public.match_messages (
+  message_id uuid primary key default gen_random_uuid(),
+  match_id uuid not null references public.matches_invites(match_id) on delete cascade,
+  sender_id uuid not null references public.users(user_id) on delete cascade,
+  content text not null,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists idx_match_messages_match_id_created
+  on public.match_messages(match_id, created_at asc);
 
 -- 7. 靜音折疊名單（含私有備忘錄）
 create table if not exists public.mute_list (
@@ -108,6 +142,20 @@ select
 from public.posts p
 join public.thread_tokens t on p.token_id = t.token_id;
 
+-- 僅回傳修課者可見的匿名留言資訊，不暴露留言者 user_id
+create or replace view public.anonymous_comments_view as
+select
+  c.comment_id, c.post_id, c.thread_id, c.token_id,
+  t.display_uuid, c.content, c.upvotes, c.downvotes,
+  c.report_count, c.is_folded, c.created_at
+from public.post_comments c
+join public.thread_tokens t on c.token_id = t.token_id
+join public.posts p on c.post_id = p.post_id
+where exists (
+  select 1 from public.user_courses uc
+  where uc.user_id = auth.uid() and uc.course_id = p.course_id
+);
+
 -- ==========================================================
 -- RLS 權限設定
 -- ==========================================================
@@ -116,7 +164,9 @@ alter table public.courses enable row level security;
 alter table public.user_courses enable row level security;
 alter table public.thread_tokens enable row level security;
 alter table public.posts enable row level security;
+alter table public.post_comments enable row level security;
 alter table public.matches_invites enable row level security;
+alter table public.match_messages enable row level security;
 alter table public.mute_list enable row level security;
 alter table public.reports enable row level security;
 alter table public.sensitive_keywords enable row level security;
@@ -147,9 +197,40 @@ create policy "posts_read_enrolled" on public.posts for select to authenticated
     where uc.user_id = auth.uid() and uc.course_id = posts.course_id
   ));
 
+drop policy if exists "post_comments_read_enrolled" on public.post_comments;
+create policy "post_comments_read_enrolled" on public.post_comments for select to authenticated
+  using (exists (
+    select 1
+    from public.posts p
+    join public.user_courses uc on uc.course_id = p.course_id
+    where p.post_id = post_comments.post_id and uc.user_id = auth.uid()
+  ));
+
 drop policy if exists "matches_read_involved" on public.matches_invites;
 create policy "matches_read_involved" on public.matches_invites for select to authenticated
   using (auth.uid() = sender_id or auth.uid() = receiver_id);
+
+drop policy if exists "match_messages_read_matched" on public.match_messages;
+create policy "match_messages_read_matched" on public.match_messages for select to authenticated
+  using (exists (
+    select 1 from public.matches_invites m
+    where m.match_id = match_messages.match_id and m.status = 'matched'
+      and (auth.uid() = m.sender_id or auth.uid() = m.receiver_id)
+  ));
+
+drop policy if exists "match_messages_insert_matched" on public.match_messages;
+create policy "match_messages_insert_matched" on public.match_messages for insert to authenticated
+  with check (
+    sender_id = auth.uid()
+    and exists (
+      select 1 from public.matches_invites m
+      where m.match_id = match_messages.match_id and m.status = 'matched'
+        and (auth.uid() = m.sender_id or auth.uid() = m.receiver_id)
+    )
+  );
+
+revoke all on table public.match_messages from public, anon, authenticated;
+grant select on public.match_messages to authenticated;
 
 drop policy if exists "mute_manage_own" on public.mute_list;
 create policy "mute_manage_own" on public.mute_list for all to authenticated
@@ -170,7 +251,13 @@ declare
   v_target_slots text[];
   v_conflict_name text;
 begin
+  if auth.uid() is null then
+    return jsonb_build_object('ok', false, 'error', '請先登入再加入課程');
+  end if;
   select time_slots into v_target_slots from public.courses where course_id = p_course_id;
+  if v_target_slots is null then
+    return jsonb_build_object('ok', false, 'error', '找不到此課程');
+  end if;
   select c.course_name into v_conflict_name
   from public.user_courses uc
   join public.courses c on uc.course_id = c.course_id
@@ -199,7 +286,11 @@ returns jsonb language plpgsql security definer set search_path = public as $$
 declare
   v_course public.courses;
   v_res jsonb;
+  v_created boolean := false;
 begin
+  if auth.uid() is null then
+    return jsonb_build_object('ok', false, 'error', '請先登入再建立課程');
+  end if;
   if array_length(p_time_slots, 1) is null then
     return jsonb_build_object('ok', false, 'error', '請至少勾選一個固定上課時段');
   end if;
@@ -207,11 +298,22 @@ begin
   insert into public.courses (semester, course_code, course_name, professor, time_slots, created_by)
   values (p_semester, trim(p_course_code), trim(p_course_name), trim(p_professor), p_time_slots, auth.uid())
   on conflict (semester, course_code, time_slots)
-  do update set course_name = excluded.course_name
+  do nothing
   returning * into v_course;
+  v_created := found;
+  if not v_created then
+    select * into v_course
+    from public.courses
+    where semester = p_semester
+      and course_code = trim(p_course_code)
+      and time_slots = p_time_slots;
+  end if;
 
   v_res := public.enroll_course_safe(v_course.course_id);
   if not (v_res->>'ok')::boolean then
+    if v_created then
+      delete from public.courses where course_id = v_course.course_id;
+    end if;
     return v_res;
   end if;
 
@@ -262,6 +364,80 @@ begin
 end;
 $$;
 
+-- 3a. 同課留言（同串匿名代號 + 敏感字遮蔽）
+create or replace function public.create_anonymous_comment_safe(
+  p_post_id uuid,
+  p_content text
+)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare
+  v_post public.posts;
+  v_token_id uuid;
+  v_display_uuid text;
+  v_content text := coalesce(trim(p_content), '');
+  v_filtered boolean := false;
+  v_kw record;
+  v_comment public.post_comments;
+begin
+  if auth.uid() is null then
+    return jsonb_build_object('ok', false, 'error', '請先登入再留言');
+  end if;
+  if v_content = '' then
+    return jsonb_build_object('ok', false, 'error', '留言內容不可空白');
+  end if;
+
+  select * into v_post from public.posts where post_id = p_post_id;
+  if not found then
+    return jsonb_build_object('ok', false, 'error', '找不到這則討論');
+  end if;
+  if not exists (
+    select 1 from public.user_courses
+    where user_id = auth.uid() and course_id = v_post.course_id
+  ) then
+    return jsonb_build_object('ok', false, 'error', '請先加入此課程再留言');
+  end if;
+
+  select token_id, display_uuid into v_token_id, v_display_uuid
+  from public.thread_tokens
+  where thread_id = v_post.thread_id and user_id = auth.uid();
+  if v_token_id is null then
+    v_display_uuid := '匿名 #' || upper(substring(replace(gen_random_uuid()::text, '-', '') from 1 for 4));
+    insert into public.thread_tokens(thread_id, user_id, display_uuid)
+    values (v_post.thread_id, auth.uid(), v_display_uuid)
+    returning token_id into v_token_id;
+  end if;
+
+  for v_kw in select keyword from public.sensitive_keywords where keyword <> '' loop
+    if position(v_kw.keyword in v_content) > 0 then
+      v_filtered := true;
+    end if;
+    v_content := replace(v_content, v_kw.keyword, '***');
+  end loop;
+
+  insert into public.post_comments(post_id, thread_id, token_id, content)
+  values (p_post_id, v_post.thread_id, v_token_id, v_content)
+  returning * into v_comment;
+
+  return jsonb_build_object(
+    'ok', true,
+    'filtered', v_filtered,
+    'comment', jsonb_build_object(
+      'comment_id', v_comment.comment_id,
+      'post_id', v_comment.post_id,
+      'thread_id', v_comment.thread_id,
+      'token_id', v_comment.token_id,
+      'display_uuid', v_display_uuid,
+      'content', v_comment.content,
+      'upvotes', v_comment.upvotes,
+      'downvotes', v_comment.downvotes,
+      'report_count', v_comment.report_count,
+      'is_folded', v_comment.is_folded,
+      'created_at', v_comment.created_at
+    )
+  );
+end;
+$$;
+
 -- 4. 推 / 噓與自動折疊
 create or replace function public.vote_post_safe(p_post_id uuid, p_action text)
 returns jsonb language plpgsql security definer set search_path = public as $$
@@ -277,6 +453,76 @@ begin
     return jsonb_build_object('ok', false, 'error', '無效的操作');
   end if;
   return jsonb_build_object('ok', true);
+end;
+$$;
+
+-- 4a. 留言推 / 噓與自動折疊
+create or replace function public.vote_comment_safe(p_comment_id uuid, p_action text)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare
+  v_comment public.post_comments;
+begin
+  if p_action not in ('upvote', 'downvote') then
+    return jsonb_build_object('ok', false, 'error', '無效的操作');
+  end if;
+
+  update public.post_comments c
+  set upvotes = c.upvotes + case when p_action = 'upvote' then 1 else 0 end,
+      downvotes = c.downvotes + case when p_action = 'downvote' then 1 else 0 end,
+      is_folded = case
+        when p_action = 'downvote' and (c.downvotes + 1 - c.upvotes) >= 5 then true
+        else c.is_folded
+      end
+  where c.comment_id = p_comment_id
+    and exists (
+      select 1
+      from public.posts p
+      join public.user_courses uc on uc.course_id = p.course_id
+      where p.post_id = c.post_id and uc.user_id = auth.uid()
+    )
+  returning c.* into v_comment;
+
+  if not found then
+    return jsonb_build_object('ok', false, 'error', '找不到留言或尚未加入此課程');
+  end if;
+  return jsonb_build_object(
+    'ok', true,
+    'upvotes', v_comment.upvotes,
+    'downvotes', v_comment.downvotes,
+    'is_folded', v_comment.is_folded
+  );
+end;
+$$;
+
+-- 留言檢舉達 3 次自動折疊
+create or replace function public.report_comment_safe(
+  p_comment_id uuid,
+  p_reason text default '社群檢舉'
+)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare
+  v_comment public.post_comments;
+begin
+  if not exists (
+    select 1
+    from public.post_comments c
+    join public.posts p on p.post_id = c.post_id
+    join public.user_courses uc on uc.course_id = p.course_id
+    where c.comment_id = p_comment_id and uc.user_id = auth.uid()
+  ) then
+    return jsonb_build_object('ok', false, 'error', '找不到留言或尚未加入此課程');
+  end if;
+
+  update public.post_comments
+  set report_count = report_count + 1,
+      is_folded = case
+        when (report_count + 1) >= 3 or (downvotes - upvotes) >= 5 then true
+        else is_folded
+      end
+  where comment_id = p_comment_id
+  returning * into v_comment;
+
+  return jsonb_build_object('ok', true, 'report_count', v_comment.report_count);
 end;
 $$;
 
@@ -327,8 +573,12 @@ begin
     where muter_id = v_target_user and muted_id = auth.uid()
   ) into v_is_muted;
 
-  insert into public.matches_invites(sender_id, receiver_id, source_type, status, is_muted)
-  values (auth.uid(), v_target_user, 'double_blind', 'pending', v_is_muted);
+  insert into public.matches_invites(
+    sender_id, receiver_id, source_type, status, is_muted, target_token_id
+  )
+  values (
+    auth.uid(), v_target_user, 'double_blind', 'pending', v_is_muted, p_target_token_id
+  );
 
   return jsonb_build_object('ok', true);
 end;
@@ -340,6 +590,7 @@ returns jsonb language plpgsql security definer set search_path = public as $$
 declare
   v_reverse_id uuid;
   v_is_muted boolean;
+  v_match_id uuid;
 begin
   if p_target_user_id = auth.uid() then
     return jsonb_build_object('ok', false, 'error', '無法對自己按讚');
@@ -352,7 +603,10 @@ begin
 
   if v_reverse_id is not null then
     update public.matches_invites set status = 'matched', is_muted = false where match_id = v_reverse_id;
-    return jsonb_build_object('ok', true, 'matched', true, 'message', '互讚成功！雙方已解鎖 LINE / IG。');
+    return jsonb_build_object(
+      'ok', true, 'matched', true, 'status', 'matched', 'match_id', v_reverse_id,
+      'message', '互讚成功！雙方已解鎖 LINE / IG。'
+    );
   end if;
 
   if exists (
@@ -367,9 +621,58 @@ begin
   ) into v_is_muted;
 
   insert into public.matches_invites(sender_id, receiver_id, source_type, status, is_muted)
-  values (auth.uid(), p_target_user_id, 'card_like', 'pending', v_is_muted);
+  values (auth.uid(), p_target_user_id, 'card_like', 'pending', v_is_muted)
+  returning match_id into v_match_id;
+  return jsonb_build_object(
+    'ok', true, 'matched', false, 'status', 'pending', 'match_id', v_match_id,
+    'message', '已送出同課卡片好感！若對方回讚將自動解鎖。'
+  );
+end;
+$$;
 
-  return jsonb_build_object('ok', true, 'matched', false, 'message', '已送出同課卡片好感！若對方回讚將自動解鎖。');
+-- 7a. 僅允許已配對成員傳送訊息，並在寫入前遮蔽敏感字
+create or replace function public.send_match_message_safe(
+  p_match_id uuid,
+  p_content text
+)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare
+  v_content text := coalesce(trim(p_content), '');
+  v_kw record;
+  v_message public.match_messages;
+begin
+  if auth.uid() is null then
+    return jsonb_build_object('ok', false, 'error', '請先登入再傳送訊息');
+  end if;
+  if v_content = '' then
+    return jsonb_build_object('ok', false, 'error', '訊息內容不可空白');
+  end if;
+  if not exists (
+    select 1 from public.matches_invites
+    where match_id = p_match_id and status = 'matched'
+      and (sender_id = auth.uid() or receiver_id = auth.uid())
+  ) then
+    return jsonb_build_object('ok', false, 'error', '只有已配對成員可以傳送訊息');
+  end if;
+
+  for v_kw in select keyword from public.sensitive_keywords where keyword <> '' loop
+    v_content := replace(v_content, v_kw.keyword, '***');
+  end loop;
+
+  insert into public.match_messages(match_id, sender_id, content)
+  values (p_match_id, auth.uid(), v_content)
+  returning * into v_message;
+
+  return jsonb_build_object(
+    'ok', true,
+    'message', jsonb_build_object(
+      'message_id', v_message.message_id,
+      'match_id', v_message.match_id,
+      'sender_id', v_message.sender_id,
+      'content', v_message.content,
+      'created_at', v_message.created_at
+    )
+  );
 end;
 $$;
 
@@ -418,4 +721,13 @@ values
 on conflict do nothing;
 
 grant select on public.anonymous_posts_view to authenticated;
+grant select on public.anonymous_comments_view to authenticated;
+revoke all on function public.create_anonymous_comment_safe(uuid, text) from public;
+revoke all on function public.vote_comment_safe(uuid, text) from public;
+revoke all on function public.report_comment_safe(uuid, text) from public;
+revoke all on function public.send_match_message_safe(uuid, text) from public;
+grant execute on function public.create_anonymous_comment_safe(uuid, text) to authenticated;
+grant execute on function public.vote_comment_safe(uuid, text) to authenticated;
+grant execute on function public.report_comment_safe(uuid, text) to authenticated;
+grant execute on function public.send_match_message_safe(uuid, text) to authenticated;
 

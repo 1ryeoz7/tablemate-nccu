@@ -1,11 +1,15 @@
 ﻿import { supabase, isSupabaseEnabled } from './supabaseClient';
 import {
   loadDB,
-  saveDB,
   enrollCourse as mockEnrollCourse,
   createAndEnrollCourse as mockCreateAndEnroll,
   createAnonymousPost as mockCreatePost,
   reactToPost as mockReactToPost,
+  getSameCourseClassmates as mockGetSameCourseClassmates,
+  getPostComments as mockGetPostComments,
+  createAnonymousComment as mockCreateAnonymousComment,
+  reactToComment as mockReactToComment,
+  sendCardLike as mockSendCardLike,
   sendDoubleBlindInvite as mockSendDoubleBlindInvite,
 } from './demoStore';
 
@@ -88,6 +92,27 @@ export const track1Repo = {
     return (posts || []).map((p) => ({ ...p, isMine: myTokenIds.has(p.token_id) }));
   },
 
+  async getPostComments(userId, postId) {
+    if (!isSupabaseEnabled) return mockGetPostComments(userId, postId);
+    const [{ data: comments, error: cErr }, { data: myTokens, error: tErr }] =
+      await Promise.all([
+        supabase
+          .from('anonymous_comments_view')
+          .select('*')
+          .eq('post_id', postId)
+          .order('created_at', { ascending: true }),
+        supabase.from('thread_tokens').select('token_id').eq('user_id', userId),
+      ]);
+    if (cErr) throw new Error(cErr.message);
+    if (tErr) throw new Error(tErr.message);
+
+    const myTokenIds = new Set((myTokens || []).map((token) => token.token_id));
+    return (comments || []).map((comment) => ({
+      ...comment,
+      isMine: myTokenIds.has(comment.token_id),
+    }));
+  },
+
   async createAnonymousPost(userId, courseId, title, content) {
     if (!isSupabaseEnabled) return mockCreatePost(userId, courseId, title, content);
     const { data, error } = await supabase.rpc('create_anonymous_post_safe', {
@@ -97,6 +122,36 @@ export const track1Repo = {
     });
     if (error) return { ok: false, error: error.message };
     return data;
+  },
+
+  async createAnonymousComment(userId, postId, content) {
+    if (!isSupabaseEnabled) return mockCreateAnonymousComment(userId, postId, content);
+    const { data, error } = await supabase.rpc('create_anonymous_comment_safe', {
+      p_post_id: postId,
+      p_content: content.trim(),
+    });
+    if (error) return { ok: false, error: error.message };
+    return data;
+  },
+
+  async reactToComment(commentId, action) {
+    if (!isSupabaseEnabled) {
+      return mockReactToComment(commentId, action);
+    }
+    if (action === 'report') {
+      const { data, error } = await supabase.rpc('report_comment_safe', {
+        p_comment_id: commentId,
+        p_reason: '社群檢舉',
+      });
+      if (error) return { ok: false, error: error.message };
+      return data || { ok: true };
+    }
+    const { data, error } = await supabase.rpc('vote_comment_safe', {
+      p_comment_id: commentId,
+      p_action: action,
+    });
+    if (error) return { ok: false, error: error.message };
+    return data || { ok: true };
   },
 
   async reactToPost(postId, action) {
@@ -137,16 +192,19 @@ export const track1Repo = {
       const db = loadDB();
       return db.matchesInvites.filter(
         (m) => m.sender_id === userId && m.source_type === 'double_blind'
-      );
+      ).map((m) => ({ ...m, token_id: m.target_token_id || null }));
     }
     const { data, error } = await supabase
       .from('matches_invites')
-      .select('match_id, status, created_at')
+      .select('match_id, status, created_at, target_token_id')
       .eq('sender_id', userId)
       .eq('source_type', 'double_blind')
       .order('created_at', { ascending: false });
-    if (error) return [];
-    return data || [];
+    if (error) throw new Error(error.message);
+    return (data || []).map((invite) => ({
+      ...invite,
+      token_id: invite.target_token_id || null,
+    }));
   },
 
   async getPendingInvitesCount(userId) {
@@ -167,141 +225,86 @@ export const track1Repo = {
 
   async getSameCourseClassmates(userId, courseId) {
     if (!courseId) return [];
-    if (!isSupabaseEnabled) {
-      const db = loadDB();
-      const muteEntries = db.muteList || [];
-      const classmateIds = db.userCourses
-        .filter((uc) => uc.course_id === courseId && uc.user_id !== userId)
-        .map((uc) => uc.user_id);
+    if (!isSupabaseEnabled) return mockGetSameCourseClassmates(userId, courseId);
 
-      return db.users
-        .filter((u) => classmateIds.includes(u.user_id))
-        .map((u) => {
-          const muteRecord = muteEntries.find(
-            (m) => m.owner_id === userId && m.target_id === u.user_id
-          );
-          const matchRecord = db.matchesInvites.find(
-            (m) =>
-              ((m.sender_id === userId && m.receiver_id === u.user_id) ||
-                (m.sender_id === u.user_id && m.receiver_id === userId)) &&
-              m.status !== 'declined'
-          );
-
-          let relationStatus = 'none';
-          if (matchRecord?.status === 'matched') {
-            relationStatus = 'matched';
-          } else if (matchRecord?.sender_id === userId && matchRecord?.status === 'pending') {
-            relationStatus = 'liked_by_me';
-          }
-
-          return {
-            user_id: u.user_id,
-            nickname: u.nickname,
-            department: u.department,
-            avatar_url: u.avatar_url || '',
-            bio: u.bio || '',
-            interests: u.interests || [],
-            isMuted: Boolean(muteRecord),
-            privateMemo: muteRecord?.private_memo || '',
-            relationStatus,
-          };
-        });
-    }
-
-    const [{ data: enrollments, error: eErr }, { data: myMutes }, { data: myMatches }] =
+    const [
+      { data: enrollments, error: eErr },
+      { data: myMutes, error: mErr },
+      { data: myMatches, error: iErr },
+    ] =
       await Promise.all([
         supabase
           .from('user_courses')
           .select('user_id, users(user_id, nickname, department, avatar_url, bio, interests)')
           .eq('course_id', courseId)
           .neq('user_id', userId),
-        supabase.from('mute_list').select('target_id, private_memo').eq('owner_id', userId),
+        supabase.from('mute_list').select('muted_id, private_memo').eq('muter_id', userId),
         supabase
           .from('matches_invites')
-          .select('sender_id, receiver_id, status')
+          .select('match_id, sender_id, receiver_id, status')
           .or(`sender_id.eq.${userId},receiver_id.eq.${userId}`),
       ]);
 
     if (eErr) throw new Error(eErr.message);
+    if (mErr) throw new Error(mErr.message);
+    if (iErr) throw new Error(iErr.message);
 
-    return (enrollments || [])
-      .map((row) => row.users)
-      .filter(Boolean)
-      .map((u) => {
-        const muteRecord = (myMutes || []).find((m) => m.target_id === u.user_id);
-        const matchRecord = (myMatches || []).find(
+    const peers = (enrollments || []).map((row) => row.users).filter(Boolean);
+    const matchedPeerIds = Array.from(
+      new Set(
+        peers
+          .filter((peer) =>
+            myMatches.some(
+              (match) =>
+                match.status === 'matched' &&
+                ((match.sender_id === userId && match.receiver_id === peer.user_id) ||
+                  (match.sender_id === peer.user_id && match.receiver_id === userId))
+            )
+          )
+          .map((peer) => peer.user_id)
+      )
+    );
+    let contactsById = {};
+    if (matchedPeerIds.length > 0) {
+      const { data: contacts, error: contactsError } = await supabase
+        .from('users')
+        .select('user_id, line_id, ig_account')
+        .in('user_id', matchedPeerIds);
+      if (contactsError) throw new Error(contactsError.message);
+      contactsById = Object.fromEntries((contacts || []).map((contact) => [contact.user_id, contact]));
+    }
+
+    return peers.map((u) => {
+        const muteRecord = (myMutes || []).find((m) => m.muted_id === u.user_id);
+        const pairMatches = (myMatches || []).filter(
           (m) =>
             ((m.sender_id === userId && m.receiver_id === u.user_id) ||
               (m.sender_id === u.user_id && m.receiver_id === userId)) &&
             m.status !== 'declined'
         );
-
-        let relationStatus = 'none';
-        if (matchRecord?.status === 'matched') {
-          relationStatus = 'matched';
-        } else if (matchRecord?.sender_id === userId && matchRecord?.status === 'pending') {
-          relationStatus = 'liked_by_me';
-        }
+        const matched = pairMatches.find((m) => m.status === 'matched');
+        const pending = pairMatches.find((m) => m.status === 'pending');
+        const iLiked = pairMatches.some(
+          (m) => m.sender_id === userId && m.status === 'pending'
+        );
 
         return {
           ...u,
           interests: u.interests || [],
           isMuted: Boolean(muteRecord),
           privateMemo: muteRecord?.private_memo || '',
-          relationStatus,
+          match_status: matched ? 'matched' : pending ? 'pending' : 'none',
+          is_matched: Boolean(matched),
+          i_liked: iLiked,
+          match_id: matched?.match_id || pending?.match_id || null,
+          line_id: matched ? contactsById[u.user_id]?.line_id || '' : '',
+          ig_account: matched ? contactsById[u.user_id]?.ig_account || '' : '',
         };
       });
   },
 
   async sendCardLike(userId, targetUserId) {
-    if (!isSupabaseEnabled) {
-      const db = loadDB();
-      const muteEntries = db.muteList || [];
-      const reverseInvite = db.matchesInvites.find(
-        (m) => m.sender_id === targetUserId && m.receiver_id === userId && m.status === 'pending'
-      );
-
-      if (reverseInvite) {
-        reverseInvite.status = 'matched';
-        reverseInvite.is_muted = false;
-        saveDB(db);
-        return {
-          ok: true,
-          matched: true,
-          message: '互讚成功！雙方已解鎖實名與 LINE / IG 聯絡方式，請前往「配對解鎖」查看。',
-        };
-      }
-
-      const alreadySent = db.matchesInvites.some(
-        (m) =>
-          m.sender_id === userId &&
-          m.receiver_id === targetUserId &&
-          m.status !== 'declined'
-      );
-      if (alreadySent) {
-        return { ok: false, error: '你已對這位同學送出過邀請或按讚。' };
-      }
-
-      const isMutedByTarget = muteEntries.some(
-        (m) => m.owner_id === targetUserId && m.target_id === userId
-      );
-
-      db.matchesInvites.push({
-        match_id: `m_${Date.now()}`,
-        sender_id: userId,
-        receiver_id: targetUserId,
-        source_type: 'card_like',
-        status: 'pending',
-        is_muted: isMutedByTarget,
-        created_at: '剛剛',
-      });
-      saveDB(db);
-      return {
-        ok: true,
-        matched: false,
-        message: '已送出同課卡片好感！若對方也回讚，系統將自動解鎖彼此的 LINE / IG。',
-      };
-    }
+    if (!isSupabaseEnabled) return mockSendCardLike(userId, targetUserId);
 
     const { data, error } = await supabase.rpc('send_card_like_safe', {
       p_target_user_id: targetUserId,

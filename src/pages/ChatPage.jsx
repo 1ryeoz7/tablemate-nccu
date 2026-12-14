@@ -1,4 +1,4 @@
-﻿import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   Check,
   X,
@@ -15,16 +15,13 @@ import {
 } from 'lucide-react';
 import { track2Repo } from '../lib/track2Repo';
 import { useAuth } from '../context/AuthContext';
-import { maskSensitiveText } from '../lib/demoStore';
 import { detectCrisisAlert } from '../lib/safetyService';
 import SafetyAlertBanner from '../components/SafetyAlertBanner';
 import MemberDetailModal, { getAvatarColor } from '../components/MemberDetailModal';
 
 export default function ChatPage({
   currentUser,
-  createdChats = [],
   activeChatId = null,
-  onClearActiveChat,
 }) {
   const { db } = useAuth();
   const [section, setSection] = useState('unlocked');
@@ -43,12 +40,21 @@ export default function ChatPage({
 
   const [draftByMatch, setDraftByMatch] = useState({});
   const [messagesByMatch, setMessagesByMatch] = useState({});
+  const [sendingMatchId, setSendingMatchId] = useState(null);
+  const matchCardRefs = useRef({});
 
   const fetchData = useCallback(async () => {
     try {
       setErrorMsg('');
       const res = await track2Repo.getMatchCenterData(currentUser.user_id);
       setData(res);
+      const messageEntries = await Promise.all(
+        (res.unlockedMatches || []).map(async (match) => [
+          match.match_id,
+          await track2Repo.getMatchMessages(match.match_id),
+        ])
+      );
+      setMessagesByMatch(Object.fromEntries(messageEntries));
     } catch (err) {
       setErrorMsg(err.message || '載入配對資料失敗');
     } finally {
@@ -68,20 +74,29 @@ export default function ChatPage({
 
   const { pendingInvites, mutedInvites, unlockedMatches, myMutes } = data;
 
-  const mergedUnlockedMatches = useMemo(() => {
-    const map = new Map();
-    [...createdChats, ...unlockedMatches].forEach((item) => {
-      const peerId = item?.peer?.user_id || item?.match_id;
-      if (!peerId) return;
-      if (!map.has(peerId)) {
-        map.set(peerId, item);
-      }
-    });
-    return Array.from(map.values());
-  }, [createdChats, unlockedMatches]);
+  const activeMatch = useMemo(
+    () =>
+      unlockedMatches.find(
+        (match) =>
+          match.match_id === activeChatId || match.peer?.user_id === activeChatId
+      ) || null,
+    [activeChatId, unlockedMatches]
+  );
+
+  useEffect(() => {
+    if (loading || !activeMatch) return undefined;
+    setSection('unlocked');
+    const timer = window.setTimeout(() => {
+      matchCardRefs.current[activeMatch.match_id]?.scrollIntoView({
+        behavior: 'smooth',
+        block: 'start',
+      });
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [activeMatch?.match_id, loading]);
 
   const effectiveSection =
-    section === 'unlocked' && mergedUnlockedMatches.length === 0 && pendingInvites.length > 0
+    section === 'unlocked' && unlockedMatches.length === 0 && pendingInvites.length > 0
       ? 'pending'
       : section;
 
@@ -116,22 +131,27 @@ export default function ChatPage({
     fetchData();
   };
 
-  const handleSendQuickMessage = (matchId) => {
+  const handleSendQuickMessage = async (matchId) => {
     const raw = (draftByMatch[matchId] || '').trim();
-    if (!raw) return;
-    const crisisAlert = detectCrisisAlert(raw);
-    const masked = maskSensitiveText(raw);
-    const time = new Date().toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit' });
+    if (!raw || sendingMatchId) return;
+    setSendingMatchId(matchId);
+    try {
+      const res = await track2Repo.sendMatchMessage(matchId, currentUser.user_id, raw);
+      if (!res?.ok) {
+        setErrorMsg(res?.error || '訊息傳送失敗，請稍後重試。');
+        return;
+      }
 
-    setMessagesByMatch((prev) => ({
-      ...prev,
-      [matchId]: [
-        ...(prev[matchId] || []),
-        { id: `qm_${Date.now()}`, sender: currentUser.nickname, text: masked, time, crisisAlert },
-      ],
-    }));
-    setDraftByMatch((prev) => ({ ...prev, [matchId]: '' }));
-    if (activeChatId === matchId) onClearActiveChat?.();
+      setMessagesByMatch((prev) => ({
+        ...prev,
+        [matchId]: [...(prev[matchId] || []), res.message],
+      }));
+      setDraftByMatch((prev) => ({ ...prev, [matchId]: '' }));
+    } catch (err) {
+      setErrorMsg(err.message || '訊息傳送失敗，請稍後重試。');
+    } finally {
+      setSendingMatchId(null);
+    }
   };
 
   const handleCopy = async (key, text) => {
@@ -310,15 +330,18 @@ export default function ChatPage({
               const draft = draftByMatch[m.match_id] || '';
               const liveDraftAlert = detectCrisisAlert(draft);
               const msgList = messagesByMatch[m.match_id] || [];
-              const isHighlighted = activeChatId === m.match_id;
+              const isHighlighted =
+                activeChatId === m.match_id || activeChatId === peer.user_id;
 
               return (
                 <div
                   key={m.match_id}
+                  ref={(element) => {
+                    if (element) matchCardRefs.current[m.match_id] = element;
+                    else delete matchCardRefs.current[m.match_id];
+                  }}
                   className={`bg-white rounded-2xl p-4 space-y-3.5 border transition ${
-                    isHighlighted
-                      ? 'border-emerald-400 ring-2 ring-emerald-100'
-                      : 'border-stone-200'
+                    isHighlighted ? 'border-slate-900 ring-1 ring-slate-300' : 'border-stone-200'
                   }`}
                 >
                   <div className="flex items-start justify-between gap-2">
@@ -360,8 +383,8 @@ export default function ChatPage({
                     </button>
                   </div>
 
-                  <div className="rounded-2xl border border-stone-200 bg-stone-50/70 p-3 space-y-2.5">
-                    <div className="flex items-center justify-center gap-1.5 rounded-xl bg-emerald-50 border border-emerald-200/80 py-2 px-3 text-xs font-medium text-emerald-800">
+                  <div className="rounded-2xl border border-stone-200 bg-white p-3 space-y-2.5">
+                    <div className="flex items-center justify-center gap-1.5 rounded-xl bg-white border border-stone-200 py-2 px-3 text-xs font-medium text-slate-900">
                       <MessageCircle className="w-3.5 h-3.5 shrink-0" />
                       <span>{m.systemNotice || '你們現在可以開始聊天了'}</span>
                     </div>
@@ -369,15 +392,24 @@ export default function ChatPage({
                     {msgList.length > 0 && (
                       <div className="space-y-2 max-h-44 overflow-y-auto pr-0.5">
                         {msgList.map((msg) => (
-                          <div key={msg.id} className="space-y-1.5">
-                            <div className="bg-slate-800 text-white rounded-xl px-3 py-2 text-xs">
-                              <div className="flex items-center justify-between gap-2 text-[10px] text-slate-300 mb-0.5">
-                                <span>{msg.sender}</span>
-                                <span>{msg.time}</span>
+                          <div key={msg.message_id} className="space-y-1.5">
+                            <div className="bg-white text-slate-900 border border-stone-200 rounded-xl px-3 py-2 text-xs">
+                              <div className="flex items-center justify-between gap-2 text-[10px] text-slate-500 mb-0.5">
+                                <span>
+                                  {msg.sender_id === currentUser.user_id
+                                    ? currentUser.nickname
+                                    : peer.nickname}
+                                </span>
+                                <span>
+                                  {new Date(msg.created_at).toLocaleTimeString('zh-TW', {
+                                    hour: '2-digit',
+                                    minute: '2-digit',
+                                  })}
+                                </span>
                               </div>
-                              <div>{msg.text}</div>
+                              <div>{msg.content}</div>
                             </div>
-                            {msg.crisisAlert && <SafetyAlertBanner alert={msg.crisisAlert} />}
+                            <SafetyAlertBanner alert={detectCrisisAlert(msg.content || '')} />
                           </div>
                         ))}
                       </div>
@@ -394,7 +426,7 @@ export default function ChatPage({
                         onKeyDown={(e) => {
                           if (e.key === 'Enter') {
                             e.preventDefault();
-                            handleSendQuickMessage(m.match_id);
+                            void handleSendQuickMessage(m.match_id);
                           }
                         }}
                         placeholder="輸入訊息打個招呼..."
@@ -402,8 +434,9 @@ export default function ChatPage({
                       />
                       <button
                         type="button"
-                        onClick={() => handleSendQuickMessage(m.match_id)}
-                        className="p-2 bg-slate-800 text-white rounded-xl hover:bg-slate-700 shrink-0"
+                        disabled={sendingMatchId === m.match_id}
+                        onClick={() => void handleSendQuickMessage(m.match_id)}
+                        className="p-2 bg-white text-slate-900 border border-stone-300 rounded-xl hover:bg-stone-50 disabled:opacity-50 shrink-0"
                         title="送出訊息"
                       >
                         <Send className="w-3.5 h-3.5" />
@@ -480,7 +513,7 @@ export default function ChatPage({
             ) : (
               myMutes.map((entry) => (
                 <div
-                  key={entry.target_id}
+                  key={entry.muted_id}
                   className="p-3 bg-stone-50 border border-stone-200 rounded-xl flex items-center justify-between gap-2 text-xs"
                 >
                   <div className="min-w-0">
@@ -493,7 +526,7 @@ export default function ChatPage({
                   </div>
                   <button
                     type="button"
-                    onClick={() => handleUnmute(entry.target_id)}
+                    onClick={() => handleUnmute(entry.muted_id)}
                     className="px-2.5 py-1.5 bg-white border border-stone-300 rounded-lg hover:bg-stone-100 flex items-center gap-1 shrink-0"
                   >
                     <Volume2 className="w-3.5 h-3.5" /> 解除靜音
@@ -575,6 +608,14 @@ export default function ChatPage({
         peer={viewingPeer}
         isMatched={true}
         onClose={() => setViewingPeer(null)}
+        onGoToMatches={(matchId) => {
+          setViewingPeer(null);
+          setSection('unlocked');
+          matchCardRefs.current[matchId]?.scrollIntoView({
+            behavior: 'smooth',
+            block: 'start',
+          });
+        }}
       />
     </div>
   );

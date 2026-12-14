@@ -115,4 +115,94 @@ test('11. 危機關鍵詞優先序：同時命中多類時優先回傳最高風�
   assert.equal(res?.category, 'SELF_HARM');
 });
 
+test('12. 留言跨頁持久化：匿名留言使用同串代號並遮蔽敏感詞', () => {
+  const res = store.createAnonymousComment('u_a', 'p_1', '這垃圾考題好難');
+  assert.equal(res.ok, true);
+  assert.equal(res.filtered, true);
+  assert.equal(res.comment.content.includes('垃圾'), false);
+
+  const comments = store.getPostComments('u_a', 'p_1');
+  assert.equal(comments.length, 1);
+  assert.equal(comments[0].isMine, true);
+  assert.equal(comments[0].token_id, res.comment.token_id);
+  assert.equal(store.loadDB().postComments[0].comment_id, res.comment.comment_id);
+});
+
+test('13. 留言檢舉達標後自動折疊', () => {
+  const { comment } = store.createAnonymousComment('u_a', 'p_1', '有問題想請教');
+  store.reactToComment(comment.comment_id, 'report');
+  store.reactToComment(comment.comment_id, 'report');
+  store.reactToComment(comment.comment_id, 'report');
+
+  const saved = store.getPostComments('u_a', 'p_1')[0];
+  assert.equal(saved.report_count, 3);
+  assert.equal(saved.is_folded, true);
+});
+
+test('14. 聊天訊息持久化：只有配對成員可傳送並套用敏感字遮蔽', () => {
+  store.sendDoubleBlindInvite('u_a', 'tk_1');
+  const match = store.loadDB().matchesInvites[0];
+  store.respondInvite(match.match_id, true);
+
+  const sent = store.sendMatchMessage(match.match_id, 'u_a', '垃圾訊息');
+  assert.equal(sent.ok, true);
+  assert.equal(sent.message.content.includes('垃圾'), false);
+  assert.equal(store.getMatchMessages(match.match_id).length, 1);
+  assert.equal(store.sendMatchMessage(match.match_id, 'u_c', '不應傳送').ok, false);
+});
+
+test('15. Demo 靜音欄位與資料庫命名一致，解除後資料持久化更新', () => {
+  store.muteUser('u_a', 'u_b', '避免打擾');
+  let mute = store.loadDB().muteList[0];
+  assert.equal(mute.muter_id, 'u_a');
+  assert.equal(mute.muted_id, 'u_b');
+  assert.equal('owner_id' in mute, false);
+
+  store.unmuteUser('u_a', 'u_b');
+  assert.equal(store.loadDB().muteList.length, 0);
+});
+
+test('16. 跨課配對狀態同步，聯絡方式只在 matched 時回傳', () => {
+  store.enrollCourse('u_a', 'c_ds');
+  store.enrollCourse('u_b', 'c_ds');
+  store.enrollCourse('u_c', 'c_ds');
+  const pending = store.sendCardLike('u_a', 'u_b');
+  assert.equal(pending.status, 'pending');
+
+  let classmates = store.getSameCourseClassmates('u_a', 'c_ds');
+  let peer = classmates.find((classmate) => classmate.user_id === 'u_b');
+  assert.equal(peer.match_status, 'pending');
+  assert.equal(peer.i_liked, true);
+  assert.equal(peer.match_id, pending.match_id);
+  assert.equal(peer.line_id, '');
+
+  const matched = store.sendCardLike('u_b', 'u_a');
+  assert.equal(matched.status, 'matched');
+  assert.equal(matched.match_id, pending.match_id);
+  classmates = store.getSameCourseClassmates('u_a', 'c_ds');
+  peer = classmates.find((classmate) => classmate.user_id === 'u_b');
+  assert.equal(peer.match_status, 'matched');
+  assert.equal(peer.is_matched, true);
+  assert.equal(peer.i_liked, false);
+  assert.equal(peer.match_id, pending.match_id);
+  assert.equal(peer.line_id, 'yishan_0402');
+  assert.equal(classmates.find((classmate) => classmate.user_id === 'u_c').line_id, '');
+});
+
+test('17. 隨需建課後立即寫入課表並回傳相同 course_id', () => {
+  const res = store.createAndEnrollCourse('u_a', {
+    course_code: 'TEST-1151',
+    course_name: '驗收用課程',
+    professor: '測試教師',
+    time_slots: ['THU_6'],
+  });
+  assert.equal(res.ok, true);
+  assert.equal(res.course.course_id, store.loadDB().courses.find(
+    (course) => course.course_code === 'TEST-1151'
+  ).course_id);
+  assert.ok(store.loadDB().userCourses.some(
+    (entry) => entry.user_id === 'u_a' && entry.course_id === res.course.course_id
+  ));
+});
+
 console.log(`\n全部 ${passed} 項 TableMate 業務邏輯與安全檢測測試皆通過！`);

@@ -11,7 +11,6 @@ import MemberDetailModal, {
 export default function CardMatchPage({
   currentUser,
   selectedCourseId,
-  createdChats = [],
   sentRequestIds = [],
   onMarkRequestSent,
   onSelectCourse,
@@ -81,11 +80,8 @@ export default function CardMatchPage({
     unlockedMatches.forEach((m) => {
       if (m?.peer?.user_id) ids.add(m.peer.user_id);
     });
-    createdChats.forEach((c) => {
-      if (c?.peer?.user_id) ids.add(c.peer.user_id);
-    });
     return ids;
-  }, [unlockedMatches, createdChats]);
+  }, [unlockedMatches]);
 
   const getPeerStatus = (peer) => {
     if (!peer) return "none";
@@ -98,32 +94,31 @@ export default function CardMatchPage({
 
   const handleLikePeer = async (targetUserId) => {
     setLikeSubmitting(true);
+    setFeedback(null);
     try {
       const res = await track1Repo.sendCardLike(currentUser.user_id, targetUserId);
-      setFeedback({
-        type: res.ok ? "ok" : "err",
-        text: res.ok ? res.message : res.error || "操作失敗",
-      });
-
-      if (res.ok) {
-        const isMatched = Boolean(
-          res.matched ||
-            res.status === "matched" ||
-            String(res.message || "").includes("配對") ||
-            String(res.message || "").includes("解鎖")
-        );
-
-        if (isMatched && selectedPeer) {
-          const matchId = onMatchCreated?.(selectedPeer);
-          setNewChatNotice({
-            matchId,
-            peerName: selectedPeer.nickname || "同課夥伴",
-          });
-        } else {
-          onMarkRequestSent?.(targetUserId);
-        }
-        await fetchAllData();
+      if (!res.ok) {
+        setFeedback({ type: "err", text: res.error || "操作失敗" });
+        return res;
       }
+
+      const isMatched = Boolean(
+        res.matched || res.status === "matched" || res.match?.status === "matched"
+      );
+
+      if (isMatched && selectedPeer) {
+        const matchId =
+          res.match_id || res.match?.match_id || selectedPeer.match_id || selectedPeer.user_id;
+        onMatchCreated?.(selectedPeer, matchId);
+        setNewChatNotice({
+          matchId,
+          peerName: selectedPeer.nickname || "同課夥伴",
+        });
+      } else {
+        onMarkRequestSent?.(targetUserId);
+      }
+      await fetchAllData();
+      return res;
     } catch (err) {
       setFeedback({ type: "err", text: err.message || "操作失敗" });
     } finally {
@@ -324,6 +319,7 @@ export default function CardMatchPage({
         submitting={likeSubmitting}
         onClose={() => setSelectedPeer(null)}
         onLike={handleLikePeer}
+        onGoToMatches={(matchId) => onGoToMatches?.(matchId)}
       />
     </div>
   );

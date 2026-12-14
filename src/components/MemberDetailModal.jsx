@@ -45,6 +45,16 @@ export function getAvatarColor(name = "") {
 }
 
 export function resolveRelationStatus(peer, { isMatched = false, isPending = false } = {}) {
+  if (peer?.match_status === 'matched') {
+    return 'matched';
+  }
+  if (peer?.match_status === 'pending') {
+    return peer.i_liked ? 'pending' : 'none';
+  }
+  if (peer?.match_status === 'none') {
+    return 'none';
+  }
+
   if (
     isMatched ||
     peer?.is_matched ||
@@ -172,10 +182,12 @@ export default function MemberDetailModal({
   submitting = false,
   onClose,
   onLike,
+  onGoToMatches,
 }) {
   const [copiedKey, setCopiedKey] = useState("");
   const [localSubmitting, setLocalSubmitting] = useState(false);
   const [localStatus, setLocalStatus] = useState(null);
+  const [localMatchId, setLocalMatchId] = useState(null);
 
   const peerId = peer?.user_id || peer?.id;
 
@@ -183,6 +195,7 @@ export default function MemberDetailModal({
     if (!peer) return undefined;
     setCopiedKey("");
     setLocalStatus(null);
+    setLocalMatchId(null);
     const handleKeyDown = (e) => {
       if (e.key === "Escape") onClose?.();
     };
@@ -221,6 +234,7 @@ export default function MemberDetailModal({
 
       if (matchedNow) {
         setLocalStatus("matched");
+        setLocalMatchId(res?.match_id || res?.match?.match_id || peer.match_id || null);
       } else {
         addStoredPendingId(peerId);
         setLocalStatus("pending");
@@ -359,6 +373,18 @@ export default function MemberDetailModal({
                   <div className="text-xs font-mono font-medium text-slate-900 truncate">
                     {peer.ig_account || "未提供"}
                   </div>
+                  {onGoToMatches && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onGoToMatches(localMatchId || peer.match_id || peerId);
+                        onClose?.();
+                      }}
+                      className="flex w-full items-center justify-center rounded-xl border border-stone-300 bg-white py-2.5 text-xs font-semibold text-slate-900 hover:bg-stone-50"
+                    >
+                      前往兩人聊天室
+                    </button>
+                  )}
                 </div>
                 {peer.ig_account && (
                   <button
