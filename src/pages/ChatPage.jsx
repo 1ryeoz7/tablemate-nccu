@@ -225,7 +225,7 @@ export default function ChatPage({
             }`}
           >
             <UserCheck className="w-3.5 h-3.5" />
-            <span>聊天室 ({mergedUnlockedMatches.length})</span>
+            <span>聊天室 ({unlockedMatches.length})</span>
           </button>
 
           <button
@@ -316,14 +316,14 @@ export default function ChatPage({
       {/* 區塊 B：已配對聊天室 */}
       {effectiveSection === 'unlocked' && (
         <div className="space-y-3">
-          {mergedUnlockedMatches.length === 0 ? (
+          {unlockedMatches.length === 0 ? (
             <div className="bg-white border border-stone-200 rounded-2xl p-8 text-center text-xs text-slate-400">
               尚未有已建立的聊天室。
               <br />
               當雙方配對成功後，系統會自動在此為你們建立聊天室！
             </div>
           ) : (
-            mergedUnlockedMatches.map((m) => {
+            unlockedMatches.map((m) => {
               const peer = m.peer;
               const lineKey = `${m.match_id}_line`;
               const igKey = `${m.match_id}_ig`;
