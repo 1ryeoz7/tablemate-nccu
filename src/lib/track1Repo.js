@@ -178,7 +178,7 @@ export const track1Repo = {
         .filter((u) => classmateIds.includes(u.user_id))
         .map((u) => {
           const muteRecord = muteEntries.find(
-            (m) => m.muter_id === userId && m.muted_id === u.user_id
+            (m) => m.owner_id === userId && m.target_id === u.user_id
           );
           const matchRecord = db.matchesInvites.find(
             (m) =>
@@ -215,7 +215,7 @@ export const track1Repo = {
           .select('user_id, users(user_id, nickname, department, avatar_url, bio, interests)')
           .eq('course_id', courseId)
           .neq('user_id', userId),
-        supabase.from('mute_list').select('muted_id, private_memo').eq('muter_id', userId),
+        supabase.from('mute_list').select('target_id, private_memo').eq('owner_id', userId),
         supabase
           .from('matches_invites')
           .select('sender_id, receiver_id, status')
@@ -228,7 +228,7 @@ export const track1Repo = {
       .map((row) => row.users)
       .filter(Boolean)
       .map((u) => {
-        const muteRecord = (myMutes || []).find((m) => m.muted_id === u.user_id);
+        const muteRecord = (myMutes || []).find((m) => m.target_id === u.user_id);
         const matchRecord = (myMatches || []).find(
           (m) =>
             ((m.sender_id === userId && m.receiver_id === u.user_id) ||
@@ -283,7 +283,7 @@ export const track1Repo = {
       }
 
       const isMutedByTarget = muteEntries.some(
-        (m) => m.muter_id === targetUserId && m.muted_id === userId
+        (m) => m.owner_id === targetUserId && m.target_id === userId
       );
 
       db.matchesInvites.push({
@@ -310,3 +310,4 @@ export const track1Repo = {
     return data;
   },
 };
+

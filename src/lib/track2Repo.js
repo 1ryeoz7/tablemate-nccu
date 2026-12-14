@@ -11,8 +11,8 @@ export const track2Repo = {
     if (!isSupabaseEnabled) {
       const db = loadDB();
       const getUser = (id) => db.users.find((u) => u.user_id === id) || null;
-      const myMutesRaw = (db.muteList || []).filter((m) => m.muter_id === userId);
-      const myMutedIds = myMutesRaw.map((m) => m.muted_id);
+      const myMutesRaw = (db.muteList || []).filter((m) => m.owner_id === userId);
+      const myMutedIds = myMutesRaw.map((m) => m.target_id);
 
       const pendingInvites = db.matchesInvites
         .filter((m) => m.receiver_id === userId && m.status === 'pending' && !m.is_muted)
@@ -43,7 +43,7 @@ export const track2Repo = {
 
       const myMutes = myMutesRaw.map((entry) => ({
         ...entry,
-        target: getUser(entry.muted_id),
+        target: getUser(entry.target_id),
       }));
 
       return { pendingInvites, mutedInvites, unlockedMatches, myMutes };
@@ -55,7 +55,7 @@ export const track2Repo = {
         .select('*')
         .or(`sender_id.eq.${userId},receiver_id.eq.${userId}`)
         .order('created_at', { ascending: false }),
-      supabase.from('mute_list').select('*').eq('muter_id', userId),
+      supabase.from('mute_list').select('*').eq('owner_id', userId),
     ]);
 
     if (iErr) throw new Error(iErr.message);
@@ -66,7 +66,7 @@ export const track2Repo = {
       if (m.sender_id !== userId) relatedIds.add(m.sender_id);
       if (m.receiver_id !== userId) relatedIds.add(m.receiver_id);
     });
-    (mutes || []).forEach((b) => relatedIds.add(b.muted_id));
+    (mutes || []).forEach((b) => relatedIds.add(b.target_id));
 
     let usersMap = {};
     if (relatedIds.size > 0) {
@@ -79,7 +79,7 @@ export const track2Repo = {
       });
     }
 
-    const myMutedIds = (mutes || []).map((m) => m.muted_id);
+    const myMutedIds = (mutes || []).map((m) => m.target_id);
 
     const pendingInvites = (invites || [])
       .filter((m) => m.receiver_id === userId && m.status === 'pending' && !m.is_muted)
@@ -109,7 +109,7 @@ export const track2Repo = {
 
     const myMutes = (mutes || []).map((entry) => ({
       ...entry,
-      target: usersMap[entry.muted_id] || null,
+      target: usersMap[entry.target_id] || null,
     }));
 
     return { pendingInvites, mutedInvites, unlockedMatches, myMutes };
@@ -149,8 +149,9 @@ export const track2Repo = {
     const { error } = await supabase
       .from('mute_list')
       .delete()
-      .eq('muter_id', userId)
-      .eq('muted_id', targetUserId);
+      .eq('owner_id', userId)
+      .eq('target_id', targetUserId);
     return error ? { ok: false, error: error.message } : { ok: true };
   },
 };
+

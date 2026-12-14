@@ -371,7 +371,7 @@ export default function ChatPage({ currentUser }) {
             ) : (
               myMutes.map((entry) => (
                 <div
-                  key={entry.muted_id}
+                  key={entry.target_id}
                   className="p-3 bg-stone-50 border border-stone-200 rounded-xl flex items-center justify-between gap-2 text-xs"
                 >
                   <div className="min-w-0">
@@ -384,7 +384,7 @@ export default function ChatPage({ currentUser }) {
                   </div>
                   <button
                     type="button"
-                    onClick={() => handleUnmute(entry.muted_id)}
+                    onClick={() => handleUnmute(entry.target_id)}
                     className="px-2.5 py-1.5 bg-white border border-stone-300 rounded-lg hover:bg-stone-100 flex items-center gap-1 shrink-0"
                   >
                     <Volume2 className="w-3.5 h-3.5" /> 解除靜音

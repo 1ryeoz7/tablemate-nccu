@@ -371,7 +371,7 @@ export function sendDoubleBlindInvite(senderId, targetTokenId) {
 
   const mutes = db.muteList || [];
   const isMutedByTarget = mutes.some(
-    (b) => b.muter_id === token.user_id && b.muted_id === senderId
+    (b) => b.owner_id === token.user_id && b.target_id === senderId
   );
 
   db.matchesInvites.push({
@@ -405,13 +405,13 @@ export function muteUser(muterId, mutedId, memo = '') {
   const db = loadDB();
   if (!db.muteList) db.muteList = [];
   const cleanMemo = maskSensitiveText(memo.trim());
-  const exists = db.muteList.find((m) => m.muter_id === muterId && m.muted_id === mutedId);
+  const exists = db.muteList.find((m) => m.owner_id === muterId && m.target_id === mutedId);
   if (exists) {
     exists.private_memo = cleanMemo || exists.private_memo;
   } else {
     db.muteList.push({
-      muter_id: muterId,
-      muted_id: mutedId,
+      owner_id: muterId,
+      target_id: mutedId,
       private_memo: cleanMemo || '已加入靜音折疊',
     });
   }
@@ -426,10 +426,11 @@ export function muteUser(muterId, mutedId, memo = '') {
 export function unmuteUser(muterId, mutedId) {
   const db = loadDB();
   db.muteList = (db.muteList || []).filter(
-    (m) => !(m.muter_id === muterId && m.muted_id === mutedId)
+    (m) => !(m.owner_id === muterId && m.target_id === mutedId)
   );
   saveDB(db);
 }
 
 export const shadowBlockUser = muteUser;
 export const unblockUser = unmuteUser;
+
