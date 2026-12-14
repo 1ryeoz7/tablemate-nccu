@@ -11,10 +11,12 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { track1Repo } from '../lib/track1Repo';
+import { track2Repo } from '../lib/track2Repo';
 import { useAuth } from '../context/AuthContext';
 import MemberDetailModal, {
   getAvatarColor,
   resolveRelationStatus,
+  syncMatchedPeerIds,
 } from '../components/MemberDetailModal';
 
 const DAYS = [
@@ -25,7 +27,6 @@ const DAYS = [
   { key: 'FRI', label: '五', fullLabel: '週五' },
 ];
 
-// 08:00 ~ 21:00，每小時一格（共 13 格）
 const PERIODS = Array.from({ length: 13 }, (_, idx) => {
   const startHour = 8 + idx;
   const endHour = startHour + 1;
@@ -133,11 +134,11 @@ export default function CoursePage({
   const { db } = useAuth();
   const [courses, setCourses] = useState([]);
   const [myCourseIds, setMyCourseIds] = useState([]);
+  const [matchedPeerIds, setMatchedPeerIds] = useState([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
-  // 可收合「+ 加課」抽屜狀態
   const [showAddDrawer, setShowAddDrawer] = useState(false);
   const [query, setQuery] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
@@ -145,7 +146,6 @@ export default function CoursePage({
   const [createDayFilter, setCreateDayFilter] = useState('MON');
   const [feedback, setFeedback] = useState(null);
 
-  // 課堂資訊卡（底部上滑抽屜）狀態
   const [selectedCourse, setSelectedCourse] = useState(null);
   const [membersExpanded, setMembersExpanded] = useState(false);
   const [courseMembers, setCourseMembers] = useState([]);
@@ -163,12 +163,26 @@ export default function CoursePage({
     time_slots: [],
   });
 
-  const fetchCourses = useCallback(async () => {
+  // 同步讀取課表與全域已配對好友 ID（確保新課堂內也能自動辨識已認識的成員）
+  const fetchCoursesAndMatches = useCallback(async () => {
     try {
       setLoadError('');
-      const res = await track1Repo.getCoursesAndMine(currentUser.user_id);
-      setCourses(res.courses || []);
-      setMyCourseIds(res.myCourseIds || []);
+      const [courseRes, matchRes] = await Promise.all([
+        track1Repo.getCoursesAndMine(currentUser.user_id),
+        track2Repo
+          .getMatchCenterData(currentUser.user_id)
+          .catch(() => ({ unlockedMatches: [] })),
+      ]);
+
+      setCourses(courseRes.courses || []);
+      setMyCourseIds(courseRes.myCourseIds || []);
+
+      const unlockedIds = (matchRes?.unlockedMatches || [])
+        .map((m) => m?.peer?.user_id)
+        .filter(Boolean)
+        .map(String);
+      syncMatchedPeerIds(unlockedIds);
+      setMatchedPeerIds(unlockedIds);
     } catch (err) {
       setLoadError(err.message || '載入課程資料失敗，請稍後再試。');
     } finally {
@@ -177,8 +191,8 @@ export default function CoursePage({
   }, [currentUser.user_id]);
 
   useEffect(() => {
-    fetchCourses();
-  }, [fetchCourses, db]);
+    fetchCoursesAndMatches();
+  }, [fetchCoursesAndMatches, db]);
 
   const fetchSelectedMembers = useCallback(async () => {
     if (!selectedCourse) {
@@ -187,10 +201,23 @@ export default function CoursePage({
     }
     setMembersLoading(true);
     try {
-      const list = await track1Repo.getSameCourseClassmates(
-        currentUser.user_id,
-        selectedCourse.course_id
-      );
+      const [list, matchRes] = await Promise.all([
+        track1Repo.getSameCourseClassmates(
+          currentUser.user_id,
+          selectedCourse.course_id
+        ),
+        track2Repo
+          .getMatchCenterData(currentUser.user_id)
+          .catch(() => ({ unlockedMatches: [] })),
+      ]);
+
+      const unlockedIds = (matchRes?.unlockedMatches || [])
+        .map((m) => m?.peer?.user_id)
+        .filter(Boolean)
+        .map(String);
+      syncMatchedPeerIds(unlockedIds);
+      setMatchedPeerIds(unlockedIds);
+
       setCourseMembers(list || []);
       setSelectedPeer((prev) =>
         prev ? (list || []).find((item) => item.user_id === prev.user_id) || prev : null
@@ -269,7 +296,7 @@ export default function CoursePage({
           ? { type: 'success', text: '已成功加入課表並自動填入對應時段格！' }
           : { type: 'error', text: res.error || '加入課程失敗，請稍後再試。' }
       );
-      if (res.ok) await fetchCourses();
+      if (res.ok) await fetchCoursesAndMatches();
     } catch (err) {
       setFeedback({ type: 'error', text: err.message || '加入課程失敗，請稍後再試。' });
     } finally {
@@ -298,7 +325,7 @@ export default function CoursePage({
         });
         setForm({ course_code: '', course_name: '', professor: '', time_slots: [] });
         setShowCreate(false);
-        await fetchCourses();
+        await fetchCoursesAndMatches();
       } else {
         setFeedback({ type: 'error', text: res.error || '建立課程失敗，請稍後再試。' });
       }
@@ -311,9 +338,10 @@ export default function CoursePage({
 
   const getPeerStatus = (peer) => {
     if (!peer) return 'none';
-    const peerId = peer.user_id || peer.id;
+    const peerIdStr = String(peer.user_id || peer.id || '');
     return resolveRelationStatus(peer, {
-      isPending: sentRequestIds.includes(peerId),
+      isMatched: matchedPeerIds.includes(peerIdStr),
+      isPending: sentRequestIds.map(String).includes(peerIdStr),
     });
   };
 
@@ -330,14 +358,17 @@ export default function CoursePage({
           res.match?.status === 'matched'
       );
 
+      const idStr = String(targetUserId);
       if (isMutualMatch) {
+        syncMatchedPeerIds([idStr]);
+        setMatchedPeerIds((prev) => (prev.includes(idStr) ? prev : [...prev, idStr]));
         setMatchNotice({
+          peerId: idStr,
           peerName: peer?.nickname || peer?.name || '同學',
           text: '你們現在可以開始聊天了',
         });
       } else {
         setMatchNotice(null);
-        const idStr = String(targetUserId);
         setSentRequestIds((prev) => {
           if (prev.map(String).includes(idStr)) return prev;
           const next = [...prev, idStr];
@@ -381,13 +412,12 @@ export default function CoursePage({
       {loadError && (
         <div className="p-3 rounded-xl text-xs bg-rose-50 border border-rose-200 text-rose-800 flex items-center justify-between">
           <span>{loadError}</span>
-          <button type="button" onClick={fetchCourses} className="underline">
+          <button type="button" onClick={fetchCoursesAndMatches} className="underline">
             重試
           </button>
         </div>
       )}
 
-      {/* 1. 頁首與「+ 加課 / 完成」按鈕 */}
       <header className="rounded-2xl border border-slate-200 bg-white px-3.5 py-3">
         <div className="flex items-center justify-between gap-2">
           <div>
@@ -426,7 +456,6 @@ export default function CoursePage({
         </div>
       )}
 
-      {/* 2. 可展開／收回的加課與隨需建課抽屜 */}
       {showAddDrawer && (
         <section className="rounded-2xl border border-indigo-200 bg-indigo-50/60 p-3.5 space-y-3">
           <div className="flex items-center justify-between gap-2">
@@ -602,7 +631,7 @@ export default function CoursePage({
         </section>
       )}
 
-      {/* 3. 整週課表總覽（週一至週五並排，08:00–21:00） */}
+      {/* 整週課表總覽 */}
       <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
         <div className="grid grid-cols-[42px_repeat(5,minmax(0,1fr))] border-b border-slate-200 bg-slate-50 text-center text-[11px] font-semibold text-slate-600">
           <div className="py-2 text-[10px] text-slate-400">時間</div>
@@ -617,7 +646,6 @@ export default function CoursePage({
           className="grid grid-cols-[42px_repeat(5,minmax(0,1fr))]"
           style={{ height: `${PERIODS.length * HOUR_HEIGHT}px` }}
         >
-          {/* 左側時間欄 */}
           <div className="relative bg-slate-50/60">
             {PERIODS.map((p, idx) => (
               <div
@@ -630,7 +658,6 @@ export default function CoursePage({
             ))}
           </div>
 
-          {/* 週一到週五欄位 */}
           {DAYS.map((d) => (
             <div key={d.key} className="relative border-l border-slate-200">
               {PERIODS.map((p, idx) => (
@@ -667,7 +694,7 @@ export default function CoursePage({
         </div>
       </section>
 
-      {/* 4. 課堂資訊卡（底部上滑抽屜：課堂資訊 → 上滑查看成員 → 最下方固定進入討論串） */}
+      {/* 課堂資訊卡 */}
       {selectedCourse && (
         <div
           role="presentation"
@@ -687,7 +714,6 @@ export default function CoursePage({
               membersExpanded ? 'max-h-[88vh]' : 'max-h-[62vh]'
             }`}
           >
-            {/* 頂部把手與課堂名稱 */}
             <div className="px-4 pt-3 pb-3 border-b border-slate-100">
               <div className="mx-auto mb-2.5 h-1.5 w-10 rounded-full bg-slate-300" />
               <div className="flex items-start justify-between gap-2">
@@ -716,7 +742,6 @@ export default function CoursePage({
               </div>
             </div>
 
-            {/* 中段內容：課堂資訊 + 上滑查看課堂成員 */}
             <div className="flex-1 overflow-y-auto px-4 py-3 space-y-3">
               <div className="space-y-2 rounded-2xl border border-slate-200 bg-slate-50 p-3.5 text-xs text-slate-700">
                 <div className="flex items-center justify-between gap-2">
@@ -739,7 +764,6 @@ export default function CoursePage({
                 </div>
               </div>
 
-              {/* 中間觸發條：上滑查看課堂成員 */}
               <button
                 type="button"
                 onClick={() => setMembersExpanded((v) => !v)}
@@ -768,8 +792,15 @@ export default function CoursePage({
                   <button
                     type="button"
                     onClick={() => {
+                      if (matchNotice.peerId) {
+                        try {
+                          localStorage.setItem('tablemate_focus_peer_id', matchNotice.peerId);
+                        } catch {
+                          // 忽略限制
+                        }
+                      }
                       handleCloseCourseSheet();
-                      onGoToMatches?.();
+                      onGoToMatches?.(matchNotice.peerId);
                     }}
                     className="w-full rounded-xl bg-emerald-700 py-2 text-xs font-semibold text-white hover:bg-emerald-600 transition"
                   >
@@ -778,7 +809,6 @@ export default function CoursePage({
                 </div>
               )}
 
-              {/* 上滑後展開的成員名單 */}
               {membersExpanded && (
                 <div className="space-y-2 pt-1">
                   {membersLoading ? (
@@ -830,7 +860,7 @@ export default function CoursePage({
                               )}
                               {status === 'pending' && (
                                 <span className="text-[10px] font-semibold text-amber-700 bg-amber-50 border border-amber-200 rounded-full px-2 py-0.5">
-                                  已傳送申請
+                                  已申請
                                 </span>
                               )}
                             </div>
@@ -847,7 +877,6 @@ export default function CoursePage({
               )}
             </div>
 
-            {/* 最下方固定按鈕：直接進入該課堂討論串 */}
             <div className="border-t border-slate-100 bg-white px-4 py-3">
               <button
                 type="button"
@@ -866,13 +895,17 @@ export default function CoursePage({
         </div>
       )}
 
-      {/* 5. 螢幕正中央個人資料卡（點擊頭像觸發） */}
+      {/* 螢幕中央個人資料卡（已認識會顯示「已認識」＋「前往兩人聊天室」） */}
       <MemberDetailModal
         peer={selectedPeer}
         relationStatus={getPeerStatus(selectedPeer)}
         submitting={likeSubmitting}
         onClose={() => setSelectedPeer(null)}
         onLike={handleLikePeer}
+        onGoToMatches={(peerId) => {
+          handleCloseCourseSheet();
+          onGoToMatches?.(peerId);
+        }}
       />
     </div>
   );

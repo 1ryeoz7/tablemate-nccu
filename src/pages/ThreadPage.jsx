@@ -14,6 +14,7 @@ import {
   Send,
   User,
   X,
+  Check,
 } from 'lucide-react';
 import { track1Repo } from '../lib/track1Repo';
 import { useAuth } from '../context/AuthContext';
@@ -22,6 +23,7 @@ import { maskSensitiveText } from '../lib/demoStore';
 import SafetyAlertBanner from '../components/SafetyAlertBanner';
 
 const COMMENTS_STORAGE_KEY = 'tablemate_thread_comments_v1';
+const DB_INVITES_STORAGE_KEY = 'tablemate_double_blind_invites_v1';
 
 function formatPostTime(val) {
   if (!val) return '';
@@ -34,18 +36,18 @@ function formatPostTime(val) {
   });
 }
 
-function loadSavedComments() {
+function loadJson(key, fallback) {
   try {
-    const raw = localStorage.getItem(COMMENTS_STORAGE_KEY);
-    return raw ? JSON.parse(raw) : {};
+    const raw = localStorage.getItem(key);
+    return raw ? JSON.parse(raw) : fallback;
   } catch {
-    return {};
+    return fallback;
   }
 }
 
-function saveCommentsToStorage(map) {
+function saveJson(key, val) {
   try {
-    localStorage.setItem(COMMENTS_STORAGE_KEY, JSON.stringify(map));
+    localStorage.setItem(key, JSON.stringify(val));
   } catch {
     // 忽略儲存限制
   }
@@ -80,16 +82,21 @@ export default function ThreadPage({
   const [toast, setToast] = useState(null);
   const [submittedCrisisAlert, setSubmittedCrisisAlert] = useState(null);
 
-  const [commentsByPost, setCommentsByPost] = useState(() => loadSavedComments());
+  const [commentsByPost, setCommentsByPost] = useState(() =>
+    loadJson(COMMENTS_STORAGE_KEY, {})
+  );
   const [commentDraftByPost, setCommentDraftByPost] = useState({});
 
+  // 記錄已送出的雙盲認識對象 key（token_id 或 display_uuid）
+  const [appliedSpeakerKeys, setAppliedSpeakerKeys] = useState(() =>
+    loadJson(DB_INVITES_STORAGE_KEY, [])
+  );
   const [inviteSpeaker, setInviteSpeaker] = useState(null);
   const [localSentInvites, setLocalSentInvites] = useState([]);
 
   const liveCrisisAlert = detectCrisisAlert(`${title} ${content}`);
   const activeCrisisAlert = liveCrisisAlert || submittedCrisisAlert;
 
-  // 確保從課堂資訊卡點擊進入時，能透過 course_id / course_code / 課名直接對應到該課堂討論串
   const activeCourse = useMemo(() => {
     if (!selectedCourseId && !selectedCourseMeta) return null;
 
@@ -131,7 +138,7 @@ export default function ThreadPage({
       ]);
       const enrolled = courses.filter((c) => myCourseIds.includes(c.course_id));
       setMyCourses(enrolled);
-      setSentInvites(invites);
+      setSentInvites(invites || []);
 
       const summaryEntries = await Promise.all(
         enrolled.map(async (c) => {
@@ -177,6 +184,23 @@ export default function ThreadPage({
   useEffect(() => {
     fetchPosts();
   }, [fetchPosts, db]);
+
+  // 判斷某位匿名發言人是否處於「已申請」或「已認識」
+  const getSpeakerInviteStatus = useCallback(
+    ({ token_id, display_uuid }) => {
+      const keys = [token_id, display_uuid].filter(Boolean).map(String);
+      const matchedInvite = sentInvites.find(
+        (inv) =>
+          (inv.token_id && String(inv.token_id) === String(token_id)) ||
+          (inv.display_uuid && String(inv.display_uuid) === String(display_uuid))
+      );
+      if (matchedInvite?.status === 'matched') return 'matched';
+      if (matchedInvite) return 'pending';
+      if (keys.some((k) => appliedSpeakerKeys.map(String).includes(k))) return 'pending';
+      return 'none';
+    },
+    [sentInvites, appliedSpeakerKeys]
+  );
 
   const handlePost = async (e) => {
     e.preventDefault();
@@ -231,17 +255,11 @@ export default function ThreadPage({
         ...prev,
         [postId]: [...(prev[postId] || []), newComment],
       };
-      saveCommentsToStorage(next);
+      saveJson(COMMENTS_STORAGE_KEY, next);
       return next;
     });
 
     setCommentDraftByPost((prev) => ({ ...prev, [postId]: '' }));
-    if (masked !== raw) {
-      setToast({
-        type: 'ok',
-        text: '留言已送出，系統偵測到敏感字詞並已自動遮蔽為 ***。',
-      });
-    }
   };
 
   const handleReactComment = (postId, commentId, action) => {
@@ -256,16 +274,13 @@ export default function ThreadPage({
         return { ...cmt, upvotes, downvotes, report_count, is_folded };
       });
       const next = { ...prev, [postId]: updated };
-      saveCommentsToStorage(next);
+      saveJson(COMMENTS_STORAGE_KEY, next);
       return next;
     });
   };
 
   const handleSpeakerAvatarClick = ({ display_uuid, token_id, isMine, roleLabel }) => {
-    if (isMine) {
-      setToast({ type: 'ok', text: '這是你自己的匿名發言身分喔！' });
-      return;
-    }
+    if (isMine) return;
     setInviteSpeaker({
       display_uuid: display_uuid || '匿名同學',
       token_id: token_id || null,
@@ -273,6 +288,16 @@ export default function ThreadPage({
     });
   };
 
+  const recordAppliedSpeaker = (speaker) => {
+    const newKeys = [speaker.token_id, speaker.display_uuid].filter(Boolean).map(String);
+    setAppliedSpeakerKeys((prev) => {
+      const merged = Array.from(new Set([...prev.map(String), ...newKeys]));
+      saveJson(DB_INVITES_STORAGE_KEY, merged);
+      return merged;
+    });
+  };
+
+  // 確認送出雙盲認識（在對方接受之前顯示「已申請」）
   const handleConfirmDoubleBlindInvite = async () => {
     if (!inviteSpeaker) return;
     setSubmitting(true);
@@ -283,12 +308,15 @@ export default function ThreadPage({
           currentUser.user_id,
           inviteSpeaker.token_id
         );
-        setToast({
-          type: res.ok ? 'ok' : 'err',
-          text: res.ok ? res.message : res.error || '送出邀請失敗',
-        });
-        if (res.ok) await fetchMeta();
+        if (!res.ok) {
+          setToast({ type: 'err', text: res.error || '送出邀請失敗' });
+          setInviteSpeaker(null);
+          return;
+        }
+        recordAppliedSpeaker(inviteSpeaker);
+        await fetchMeta();
       } else {
+        recordAppliedSpeaker(inviteSpeaker);
         setLocalSentInvites((prev) => [
           {
             match_id: `local_inv_${Date.now()}`,
@@ -297,14 +325,9 @@ export default function ThreadPage({
           },
           ...prev,
         ]);
-        setToast({
-          type: 'ok',
-          text: `已向 ${inviteSpeaker.display_uuid} 送出雙盲認識邀請！對方同意後將解鎖彼此聯絡方式。`,
-        });
       }
     } finally {
       setSubmitting(false);
-      setInviteSpeaker(null);
     }
   };
 
@@ -377,6 +400,9 @@ export default function ThreadPage({
   }
 
   const allSentInvites = [...localSentInvites, ...sentInvites];
+  const modalInviteStatus = inviteSpeaker
+    ? getSpeakerInviteStatus(inviteSpeaker)
+    : 'none';
 
   return (
     <div className="space-y-4">
@@ -462,6 +488,7 @@ export default function ThreadPage({
             const comments = commentsByPost[post.post_id] || [];
             const draftText = commentDraftByPost[post.post_id] || '';
             const draftAlert = detectCrisisAlert(draftText);
+            const postSpeakerStatus = getSpeakerInviteStatus(post);
 
             return (
               <div
@@ -493,10 +520,20 @@ export default function ThreadPage({
                         {post.isMine && (
                           <span className="text-[11px] text-slate-400">（你）</span>
                         )}
+                        {!post.isMine && postSpeakerStatus === 'pending' && (
+                          <span className="px-2 py-0.5 text-[10px] font-semibold bg-amber-50 border border-amber-200 text-amber-700 rounded-full">
+                            已申請
+                          </span>
+                        )}
+                        {!post.isMine && postSpeakerStatus === 'matched' && (
+                          <span className="px-2 py-0.5 text-[10px] font-semibold bg-emerald-50 border border-emerald-200 text-emerald-700 rounded-full">
+                            已認識
+                          </span>
+                        )}
                       </div>
                       <div className="text-[10px] text-slate-400 mt-0.5">
                         {formatPostTime(post.created_at)}
-                        {!post.isMine && ' · 點頭像可雙盲認識'}
+                        {!post.isMine && postSpeakerStatus === 'none' && ' · 點頭像可雙盲認識'}
                       </div>
                     </div>
                   </button>
@@ -528,6 +565,7 @@ export default function ThreadPage({
                         const isFoldedView = cmt.is_folded && !revealedItems[cmt.comment_id];
                         const netDownvotes = cmt.downvotes - cmt.upvotes;
                         const cmtCrisisAlert = detectCrisisAlert(cmt.content || '');
+                        const cmtSpeakerStatus = getSpeakerInviteStatus(cmt);
 
                         return (
                           <div
@@ -557,6 +595,16 @@ export default function ThreadPage({
                                   </span>
                                   {isMineComment && (
                                     <span className="text-[10px] text-slate-400">（你）</span>
+                                  )}
+                                  {!isMineComment && cmtSpeakerStatus === 'pending' && (
+                                    <span className="px-2 py-0.5 text-[10px] font-semibold bg-amber-50 border border-amber-200 text-amber-700 rounded-full">
+                                      已申請
+                                    </span>
+                                  )}
+                                  {!isMineComment && cmtSpeakerStatus === 'matched' && (
+                                    <span className="px-2 py-0.5 text-[10px] font-semibold bg-emerald-50 border border-emerald-200 text-emerald-700 rounded-full">
+                                      已認識
+                                    </span>
                                   )}
                                   <span className="text-[10px] text-slate-400">
                                     {formatPostTime(cmt.created_at)}
@@ -686,16 +734,15 @@ export default function ThreadPage({
           {allSentInvites.map((inv) => (
             <div key={inv.match_id} className="text-xs text-slate-600 flex justify-between gap-2">
               <span>{inv.display_label || '同課匿名發言人'}</span>
-              <span>
-                {inv.status === 'matched'
-                  ? '已互相同意！請至「配對解鎖」查看 LINE / IG'
-                  : '等待對方同意中'}
+              <span className="font-medium">
+                {inv.status === 'matched' ? '已認識' : '已申請'}
               </span>
             </div>
           ))}
         </div>
       )}
 
+      {/* 點擊匿名發言人頭像後的「雙盲認識」彈窗（送出後在對方接受前按鈕顯示「已申請」） */}
       {inviteSpeaker && (
         <div
           className="fixed inset-0 bg-slate-900/50 flex items-end sm:items-center justify-center p-0 sm:p-4 z-50"
@@ -734,24 +781,44 @@ export default function ThreadPage({
               只有當對方也同意認識時，雙方才會同時揭露實名卡片與 LINE / IG；若對方略過，不會知道你是誰。
             </p>
 
-            <div className="grid grid-cols-2 gap-2">
+            {modalInviteStatus === 'matched' ? (
               <button
                 type="button"
-                onClick={() => setInviteSpeaker(null)}
-                className="py-2 text-xs font-medium border border-stone-300 text-slate-600 rounded-xl hover:bg-stone-100"
+                disabled
+                className="w-full py-2.5 text-xs font-semibold bg-stone-100 border border-stone-200 text-slate-500 rounded-xl flex items-center justify-center gap-1 cursor-default"
               >
-                取消
+                <Check className="w-3.5 h-3.5" />
+                <span>已認識</span>
               </button>
+            ) : modalInviteStatus === 'pending' ? (
               <button
                 type="button"
-                disabled={submitting}
-                onClick={handleConfirmDoubleBlindInvite}
-                className="py-2 text-xs font-semibold bg-slate-900 text-white rounded-xl hover:bg-slate-800 disabled:opacity-50 flex items-center justify-center gap-1"
+                disabled
+                className="w-full py-2.5 text-xs font-semibold bg-stone-100 border border-stone-200 text-slate-500 rounded-xl flex items-center justify-center gap-1 cursor-default"
               >
-                <UserPlus className="w-3.5 h-3.5" />
-                {submitting ? '送出中...' : '送出雙盲認識'}
+                <Clock className="w-3.5 h-3.5" />
+                <span>已申請</span>
               </button>
-            </div>
+            ) : (
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setInviteSpeaker(null)}
+                  className="py-2 text-xs font-medium border border-stone-300 text-slate-600 rounded-xl hover:bg-stone-100"
+                >
+                  取消
+                </button>
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={handleConfirmDoubleBlindInvite}
+                  className="py-2 text-xs font-semibold bg-slate-900 text-white rounded-xl hover:bg-slate-800 disabled:opacity-50 flex items-center justify-center gap-1"
+                >
+                  <UserPlus className="w-3.5 h-3.5" />
+                  {submitting ? '送出中...' : '送出雙盲認識'}
+                </button>
+              </div>
+            )}
           </div>
         </div>
       )}
