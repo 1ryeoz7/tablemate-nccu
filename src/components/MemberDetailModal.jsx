@@ -1,7 +1,9 @@
 ﻿import React, { useEffect, useState } from "react";
-import { Heart, X, Check, Clock, Copy, CheckCheck } from "lucide-react";
+import { Heart, X, Check, Clock, Copy, CheckCheck, MessageCircle } from "lucide-react";
 
 const SENT_REQUESTS_KEY = "tablemate_sent_requests_v1";
+const MATCHED_PEERS_KEY = "tablemate_matched_peers_v1";
+const FOCUS_CHAT_PEER_KEY = "tablemate_focus_peer_id";
 
 const AVATAR_COLORS = [
   "bg-amber-700 text-white",
@@ -12,9 +14,9 @@ const AVATAR_COLORS = [
   "bg-sky-700 text-white",
 ];
 
-function getStoredPendingIds() {
+function getStoredIdList(key) {
   try {
-    const raw = localStorage.getItem(SENT_REQUESTS_KEY);
+    const raw = localStorage.getItem(key);
     const list = raw ? JSON.parse(raw) : [];
     return Array.isArray(list) ? list.map(String) : [];
   } catch {
@@ -22,17 +24,21 @@ function getStoredPendingIds() {
   }
 }
 
-function addStoredPendingId(peerId) {
-  if (!peerId) return;
+function addStoredId(key, id) {
+  if (!id) return;
   try {
-    const idStr = String(peerId);
-    const list = getStoredPendingIds();
+    const idStr = String(id);
+    const list = getStoredIdList(key);
     if (!list.includes(idStr)) {
-      localStorage.setItem(SENT_REQUESTS_KEY, JSON.stringify([...list, idStr]));
+      localStorage.setItem(key, JSON.stringify([...list, idStr]));
     }
   } catch {
-    // 忽略瀏覽器儲存限制
+    // 忽略儲存限制
   }
+}
+
+export function syncMatchedPeerIds(ids = []) {
+  ids.forEach((id) => addStoredId(MATCHED_PEERS_KEY, id));
 }
 
 export function getAvatarColor(name = "") {
@@ -45,36 +51,41 @@ export function getAvatarColor(name = "") {
 }
 
 export function resolveRelationStatus(peer, { isMatched = false, isPending = false } = {}) {
-  if (peer?.match_status === 'matched') {
-    return 'matched';
-  }
-  if (peer?.match_status === 'pending') {
-    return peer.i_liked ? 'pending' : 'none';
-  }
-  if (peer?.match_status === 'none') {
-    return 'none';
-  }
-
   if (
     isMatched ||
-    peer?.is_matched ||
     peer?.match_status === "matched" ||
+    peer?.is_matched ||
     peer?.matchStatus === "matched" ||
     peer?.status === "matched"
   ) {
     return "matched";
   }
 
-  const peerId = peer?.user_id || peer?.id;
-  const storedPending = peerId ? getStoredPendingIds().includes(String(peerId)) : false;
+  if (peer?.match_status === "pending") {
+    return isPending || peer.i_liked || peer.liked_by_me || peer.has_liked
+      ? "pending"
+      : "none";
+  }
 
+  if (peer?.match_status === "none") {
+    return isPending ? "pending" : "none";
+  }
+
+  const peerId = peer?.user_id || peer?.id;
+  const idStr = peerId ? String(peerId) : "";
+
+  const storedMatched = idStr ? getStoredIdList(MATCHED_PEERS_KEY).includes(idStr) : false;
+  if (storedMatched) {
+    return "matched";
+  }
+
+  const storedPending = idStr ? getStoredIdList(SENT_REQUESTS_KEY).includes(idStr) : false;
   if (
     isPending ||
     storedPending ||
     peer?.i_liked ||
     peer?.liked_by_me ||
     peer?.has_liked ||
-    peer?.match_status === "pending" ||
     peer?.match_status === "sent" ||
     peer?.matchStatus === "pending" ||
     peer?.status === "pending"
@@ -233,15 +244,29 @@ export default function MemberDetailModal({
       );
 
       if (matchedNow) {
+        addStoredId(MATCHED_PEERS_KEY, peerId);
         setLocalStatus("matched");
         setLocalMatchId(res?.match_id || res?.match?.match_id || peer.match_id || null);
       } else {
-        addStoredPendingId(peerId);
+        addStoredId(SENT_REQUESTS_KEY, peerId);
         setLocalStatus("pending");
       }
     } finally {
       setLocalSubmitting(false);
     }
+  };
+
+  const handleOpenChatRoom = () => {
+    if (peerId) {
+      try {
+        localStorage.setItem(FOCUS_CHAT_PEER_KEY, String(peerId));
+      } catch {
+        // 忽略儲存限制
+      }
+    }
+    const targetId = localMatchId || peer.match_id || peerId;
+    onClose?.();
+    onGoToMatches?.(targetId);
   };
 
   const handleCopy = async (key, value) => {
@@ -329,82 +354,94 @@ export default function MemberDetailModal({
           </div>
         </div>
 
-        {/* 底部狀態：已認識（顯示 LINE ID & Instagram） / 已申請 / 互讚認識 */}
-        <div className="pt-1">
+        {/* 底部狀態：已認識（按鈕「已認識」＋「前往兩人聊天室」＋LINE/IG） / 已申請 / 互讚認識 */}
+        <div className="pt-1 space-y-2.5">
           {status === "matched" ? (
-            <div className="space-y-2">
-              <div className="text-[11px] font-medium text-slate-400">
-                已解鎖聯絡方式
-              </div>
+            <>
+              <div className="space-y-2">
+                <button
+                  type="button"
+                  disabled
+                  className="flex w-full items-center justify-center gap-1.5 rounded-2xl bg-stone-100 border border-stone-200 py-2.5 text-sm font-semibold text-slate-500 cursor-default"
+                >
+                  <Check className="w-4 h-4" />
+                  <span>已認識</span>
+                </button>
 
-              <div className="p-2.5 rounded-xl border border-emerald-200 bg-emerald-50/60 flex items-center justify-between gap-2">
-                <div className="min-w-0">
-                  <div className="text-[10px] font-semibold text-emerald-700">
-                    LINE ID
-                  </div>
-                  <div className="text-xs font-mono font-medium text-slate-900 truncate">
-                    {peer.line_id || "未提供"}
-                  </div>
-                </div>
-                {peer.line_id && (
+                {onGoToMatches && (
                   <button
                     type="button"
-                    onClick={() => handleCopy("line", peer.line_id)}
-                    className="px-2.5 py-1.5 text-[11px] bg-emerald-700 text-white rounded-lg hover:bg-emerald-600 flex items-center gap-1 shrink-0"
+                    onClick={handleOpenChatRoom}
+                    className="flex w-full items-center justify-center gap-1.5 rounded-2xl bg-slate-900 py-3 text-sm font-semibold text-white hover:bg-slate-800 active:scale-[0.99] transition"
                   >
-                    {copiedKey === "line" ? (
-                      <>
-                        <CheckCheck className="w-3.5 h-3.5" /> 已複製
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="w-3.5 h-3.5" /> 複製
-                      </>
-                    )}
+                    <MessageCircle className="w-4 h-4" />
+                    <span>前往兩人聊天室</span>
                   </button>
                 )}
               </div>
 
-              <div className="p-2.5 rounded-xl border border-stone-200 bg-stone-50 flex items-center justify-between gap-2">
-                <div className="min-w-0">
-                  <div className="text-[10px] font-semibold text-slate-500">
-                    Instagram
+              <div className="space-y-2 pt-1">
+                <div className="text-[11px] font-medium text-slate-400">
+                  已解鎖聯絡方式
+                </div>
+
+                <div className="p-2.5 rounded-xl border border-emerald-200 bg-emerald-50/60 flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="text-[10px] font-semibold text-emerald-700">
+                      LINE ID
+                    </div>
+                    <div className="text-xs font-mono font-medium text-slate-900 truncate">
+                      {peer.line_id || "未提供"}
+                    </div>
                   </div>
-                  <div className="text-xs font-mono font-medium text-slate-900 truncate">
-                    {peer.ig_account || "未提供"}
-                  </div>
-                  {onGoToMatches && (
+                  {peer.line_id && (
                     <button
                       type="button"
-                      onClick={() => {
-                        onGoToMatches(localMatchId || peer.match_id || peerId);
-                        onClose?.();
-                      }}
-                      className="flex w-full items-center justify-center rounded-xl border border-stone-300 bg-white py-2.5 text-xs font-semibold text-slate-900 hover:bg-stone-50"
+                      onClick={() => handleCopy("line", peer.line_id)}
+                      className="px-2.5 py-1.5 text-[11px] bg-emerald-700 text-white rounded-lg hover:bg-emerald-600 flex items-center gap-1 shrink-0"
                     >
-                      前往兩人聊天室
+                      {copiedKey === "line" ? (
+                        <>
+                          <CheckCheck className="w-3.5 h-3.5" /> 已複製
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="w-3.5 h-3.5" /> 複製
+                        </>
+                      )}
                     </button>
                   )}
                 </div>
-                {peer.ig_account && (
-                  <button
-                    type="button"
-                    onClick={() => handleCopy("ig", peer.ig_account)}
-                    className="px-2.5 py-1.5 text-[11px] bg-slate-800 text-white rounded-lg hover:bg-slate-700 flex items-center gap-1 shrink-0"
-                  >
-                    {copiedKey === "ig" ? (
-                      <>
-                        <CheckCheck className="w-3.5 h-3.5" /> 已複製
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="w-3.5 h-3.5" /> 複製
-                      </>
-                    )}
-                  </button>
-                )}
+
+                <div className="p-2.5 rounded-xl border border-stone-200 bg-stone-50 flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="text-[10px] font-semibold text-slate-500">
+                      Instagram
+                    </div>
+                    <div className="text-xs font-mono font-medium text-slate-900 truncate">
+                      {peer.ig_account || "未提供"}
+                    </div>
+                  </div>
+                  {peer.ig_account && (
+                    <button
+                      type="button"
+                      onClick={() => handleCopy("ig", peer.ig_account)}
+                      className="px-2.5 py-1.5 text-[11px] bg-slate-800 text-white rounded-lg hover:bg-slate-700 flex items-center gap-1 shrink-0"
+                    >
+                      {copiedKey === "ig" ? (
+                        <>
+                          <CheckCheck className="w-3.5 h-3.5" /> 已複製
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="w-3.5 h-3.5" /> 複製
+                        </>
+                      )}
+                    </button>
+                  )}
+                </div>
               </div>
-            </div>
+            </>
           ) : status === "pending" ? (
             <button
               type="button"

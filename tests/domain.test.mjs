@@ -205,4 +205,51 @@ test('17. 隨需建課後立即寫入課表並回傳相同 course_id', () => {
   ));
 });
 
+test('18. 留言淨噓達標（>= 5）後自動折疊', () => {
+  const { comment } = store.createAnonymousComment('u_a', 'p_1', '測試淨噓折疊留言');
+  for (let i = 0; i < 5; i += 1) {
+    store.reactToComment(comment.comment_id, 'downvote');
+  }
+  const saved = store.getPostComments('u_a', 'p_1').find((c) => c.comment_id === comment.comment_id);
+  assert.equal(saved.downvotes, 5);
+  assert.equal(saved.is_folded, true);
+});
+
+test('19. 加入新課程後，既有配對聊天室訊息應完整保留不遺失', () => {
+  store.sendDoubleBlindInvite('u_a', 'tk_1');
+  const match = store.loadDB().matchesInvites[0];
+  store.respondInvite(match.match_id, true);
+  const sent = store.sendMatchMessage(match.match_id, 'u_a', '嗨，期中一起複習嗎？');
+  assert.equal(sent.ok, true);
+
+  assert.equal(store.enrollCourse('u_a', 'c_ds').ok, true);
+  const messages = store.getMatchMessages(match.match_id);
+  assert.equal(messages.length, 1);
+  assert.equal(messages[0].content, '嗨，期中一起複習嗎？');
+});
+
+test('20. 單方卡片按讚時，接收方不誤顯示為已申請且未解鎖聯絡方式', () => {
+  store.enrollCourse('u_a', 'c_ds');
+  store.enrollCourse('u_b', 'c_ds');
+  const pending = store.sendCardLike('u_a', 'u_b');
+  assert.equal(pending.status, 'pending');
+
+  const classmatesForB = store.getSameCourseClassmates('u_b', 'c_ds');
+  const peerA = classmatesForB.find((c) => c.user_id === 'u_a');
+  assert.equal(peerA.match_status, 'pending');
+  assert.equal(peerA.i_liked, false);
+  assert.equal(peerA.line_id, '');
+});
+
+test('21. 針對討論串匿名留言者發起雙盲認識邀請', () => {
+  const commentRes = store.createAnonymousComment('u_b', 'p_1', '我這邊有整理筆記');
+  assert.equal(commentRes.ok, true);
+  assert.ok(commentRes.comment.token_id);
+
+  const inviteRes = store.sendDoubleBlindInvite('u_a', commentRes.comment.token_id);
+  assert.equal(inviteRes.ok, true);
+  const inv = store.loadDB().matchesInvites.find((m) => m.status === 'pending');
+  assert.ok(inv);
+});
+
 console.log(`\n全部 ${passed} 項 TableMate 業務邏輯與安全檢測測試皆通過！`);

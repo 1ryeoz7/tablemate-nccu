@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+﻿import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   Check,
   X,
@@ -17,7 +17,12 @@ import { track2Repo } from '../lib/track2Repo';
 import { useAuth } from '../context/AuthContext';
 import { detectCrisisAlert } from '../lib/safetyService';
 import SafetyAlertBanner from '../components/SafetyAlertBanner';
-import MemberDetailModal, { getAvatarColor } from '../components/MemberDetailModal';
+import MemberDetailModal, {
+  getAvatarColor,
+  syncMatchedPeerIds,
+} from '../components/MemberDetailModal';
+
+const FOCUS_CHAT_PEER_KEY = 'tablemate_focus_peer_id';
 
 export default function ChatPage({
   currentUser,
@@ -37,6 +42,13 @@ export default function ChatPage({
   const [muteModalPeer, setMuteModalPeer] = useState(null);
   const [memoInput, setMemoInput] = useState('');
   const [viewingPeer, setViewingPeer] = useState(null);
+  const [focusedPeerId, setFocusedPeerId] = useState(() => {
+    try {
+      return localStorage.getItem(FOCUS_CHAT_PEER_KEY) || '';
+    } catch {
+      return '';
+    }
+  });
 
   const [draftByMatch, setDraftByMatch] = useState({});
   const [messagesByMatch, setMessagesByMatch] = useState({});
@@ -48,8 +60,15 @@ export default function ChatPage({
       setErrorMsg('');
       const res = await track2Repo.getMatchCenterData(currentUser.user_id);
       setData(res);
+
+      const unlockedIds = (res?.unlockedMatches || [])
+        .map((m) => m?.peer?.user_id)
+        .filter(Boolean)
+        .map(String);
+      syncMatchedPeerIds(unlockedIds);
+
       const messageEntries = await Promise.all(
-        (res.unlockedMatches || []).map(async (match) => [
+        (res?.unlockedMatches || []).map(async (match) => [
           match.match_id,
           await track2Repo.getMatchMessages(match.match_id),
         ])
@@ -70,17 +89,41 @@ export default function ChatPage({
     if (activeChatId) {
       setSection('unlocked');
     }
+    try {
+      const storedFocus = localStorage.getItem(FOCUS_CHAT_PEER_KEY);
+      if (storedFocus) {
+        setFocusedPeerId(storedFocus);
+        setSection('unlocked');
+        localStorage.removeItem(FOCUS_CHAT_PEER_KEY);
+      }
+    } catch {
+      // 忽略限制
+    }
   }, [activeChatId]);
 
   const { pendingInvites, mutedInvites, unlockedMatches, myMutes } = data;
 
+  const sortedUnlockedMatches = useMemo(() => {
+    const list = [...(unlockedMatches || [])];
+    if (focusedPeerId) {
+      list.sort((a, b) => {
+        const aMatch = String(a?.peer?.user_id) === String(focusedPeerId) ? -1 : 0;
+        const bMatch = String(b?.peer?.user_id) === String(focusedPeerId) ? -1 : 0;
+        return aMatch - bMatch;
+      });
+    }
+    return list;
+  }, [unlockedMatches, focusedPeerId]);
+
   const activeMatch = useMemo(
     () =>
-      unlockedMatches.find(
+      sortedUnlockedMatches.find(
         (match) =>
-          match.match_id === activeChatId || match.peer?.user_id === activeChatId
+          match.match_id === activeChatId ||
+          String(match.peer?.user_id) === String(activeChatId) ||
+          (focusedPeerId && String(match.peer?.user_id) === String(focusedPeerId))
       ) || null,
-    [activeChatId, unlockedMatches]
+    [activeChatId, focusedPeerId, sortedUnlockedMatches]
   );
 
   useEffect(() => {
@@ -96,7 +139,7 @@ export default function ChatPage({
   }, [activeMatch?.match_id, loading]);
 
   const effectiveSection =
-    section === 'unlocked' && unlockedMatches.length === 0 && pendingInvites.length > 0
+    section === 'unlocked' && sortedUnlockedMatches.length === 0 && pendingInvites.length > 0
       ? 'pending'
       : section;
 
@@ -131,7 +174,7 @@ export default function ChatPage({
     fetchData();
   };
 
-  const handleSendQuickMessage = async (matchId) => {
+  const handleSendQuickMessage = async (matchId, peerKey) => {
     const raw = (draftByMatch[matchId] || '').trim();
     if (!raw || sendingMatchId) return;
     setSendingMatchId(matchId);
@@ -147,6 +190,9 @@ export default function ChatPage({
         [matchId]: [...(prev[matchId] || []), res.message],
       }));
       setDraftByMatch((prev) => ({ ...prev, [matchId]: '' }));
+      if (focusedPeerId && String(focusedPeerId) === String(peerKey)) {
+        setFocusedPeerId('');
+      }
     } catch (err) {
       setErrorMsg(err.message || '訊息傳送失敗，請稍後重試。');
     } finally {
@@ -225,7 +271,7 @@ export default function ChatPage({
             }`}
           >
             <UserCheck className="w-3.5 h-3.5" />
-            <span>聊天室 ({unlockedMatches.length})</span>
+            <span>聊天室 ({sortedUnlockedMatches.length})</span>
           </button>
 
           <button
@@ -313,25 +359,28 @@ export default function ChatPage({
         </div>
       )}
 
-      {/* 區塊 B：已配對聊天室 */}
+      {/* 區塊 B：已配對聊天室（純黑文字顯示，無藍色／深色色塊） */}
       {effectiveSection === 'unlocked' && (
         <div className="space-y-3">
-          {unlockedMatches.length === 0 ? (
+          {sortedUnlockedMatches.length === 0 ? (
             <div className="bg-white border border-stone-200 rounded-2xl p-8 text-center text-xs text-slate-400">
               尚未有已建立的聊天室。
               <br />
               當雙方配對成功後，系統會自動在此為你們建立聊天室！
             </div>
           ) : (
-            unlockedMatches.map((m) => {
+            sortedUnlockedMatches.map((m) => {
               const peer = m.peer;
-              const lineKey = `${m.match_id}_line`;
-              const igKey = `${m.match_id}_ig`;
+              const peerKey = String(peer.user_id || m.match_id);
+              const lineKey = `${peerKey}_line`;
+              const igKey = `${peerKey}_ig`;
               const draft = draftByMatch[m.match_id] || '';
               const liveDraftAlert = detectCrisisAlert(draft);
               const msgList = messagesByMatch[m.match_id] || [];
               const isHighlighted =
-                activeChatId === m.match_id || activeChatId === peer.user_id;
+                activeChatId === m.match_id ||
+                String(activeChatId) === peerKey ||
+                (focusedPeerId && String(focusedPeerId) === peerKey);
 
               return (
                 <div
@@ -345,21 +394,20 @@ export default function ChatPage({
                   }`}
                 >
                   <div className="flex items-start justify-between gap-2">
-                    {/* 點擊頭像 → 螢幕中央彈出個人資料卡（顯示「已認識」） */}
                     <button
                       type="button"
-                      onClick={() => setViewingPeer(peer)}
+                      onClick={() => setViewingPeer({ ...peer, match_id: m.match_id })}
                       className="flex items-center gap-3 min-w-0 text-left group"
                     >
                       {peer.avatar_url ? (
                         <img
                           src={peer.avatar_url}
                           alt={peer.nickname}
-                          className="w-12 h-12 rounded-xl object-cover shrink-0 border border-stone-200 group-hover:ring-2 group-hover:ring-slate-300 transition"
+                          className="w-12 h-12 rounded-xl object-cover shrink-0 border border-stone-200"
                         />
                       ) : (
                         <div
-                          className={`w-12 h-12 rounded-xl flex items-center justify-center font-semibold text-base shrink-0 group-hover:ring-2 group-hover:ring-slate-300 transition ${getAvatarColor(
+                          className={`w-12 h-12 rounded-xl flex items-center justify-center font-semibold text-base shrink-0 ${getAvatarColor(
                             peer.nickname
                           )}`}
                         >
@@ -383,19 +431,20 @@ export default function ChatPage({
                     </button>
                   </div>
 
+                  {/* 聊天室對話區：純黑文字顯示，無彩色／深藍色塊 */}
                   <div className="rounded-2xl border border-stone-200 bg-white p-3 space-y-2.5">
-                    <div className="flex items-center justify-center gap-1.5 rounded-xl bg-white border border-stone-200 py-2 px-3 text-xs font-medium text-slate-900">
-                      <MessageCircle className="w-3.5 h-3.5 shrink-0" />
+                    <div className="flex items-center justify-center gap-1.5 py-1.5 px-2 text-xs font-medium text-slate-900 border-b border-stone-100">
+                      <MessageCircle className="w-3.5 h-3.5 shrink-0 text-slate-900" />
                       <span>{m.systemNotice || '你們現在可以開始聊天了'}</span>
                     </div>
 
                     {msgList.length > 0 && (
-                      <div className="space-y-2 max-h-44 overflow-y-auto pr-0.5">
+                      <div className="space-y-2 max-h-48 overflow-y-auto pr-0.5">
                         {msgList.map((msg) => (
                           <div key={msg.message_id} className="space-y-1.5">
-                            <div className="bg-white text-slate-900 border border-stone-200 rounded-xl px-3 py-2 text-xs">
+                            <div className="rounded-xl border border-stone-200 bg-white px-3 py-2 text-xs text-slate-900">
                               <div className="flex items-center justify-between gap-2 text-[10px] text-slate-500 mb-0.5">
-                                <span>
+                                <span className="font-medium text-slate-900">
                                   {msg.sender_id === currentUser.user_id
                                     ? currentUser.nickname
                                     : peer.nickname}
@@ -407,7 +456,7 @@ export default function ChatPage({
                                   })}
                                 </span>
                               </div>
-                              <div>{msg.content}</div>
+                              <div className="text-slate-900 leading-relaxed">{msg.content}</div>
                             </div>
                             <SafetyAlertBanner alert={detectCrisisAlert(msg.content || '')} />
                           </div>
@@ -426,17 +475,17 @@ export default function ChatPage({
                         onKeyDown={(e) => {
                           if (e.key === 'Enter') {
                             e.preventDefault();
-                            void handleSendQuickMessage(m.match_id);
+                            void handleSendQuickMessage(m.match_id, peerKey);
                           }
                         }}
                         placeholder="輸入訊息打個招呼..."
-                        className="flex-1 bg-white px-3 py-2 text-xs border border-stone-300 rounded-xl focus:outline-none focus:border-slate-700"
+                        className="flex-1 bg-white px-3 py-2 text-xs text-slate-900 border border-stone-300 rounded-xl focus:outline-none focus:border-slate-900"
                       />
                       <button
                         type="button"
                         disabled={sendingMatchId === m.match_id}
-                        onClick={() => void handleSendQuickMessage(m.match_id)}
-                        className="p-2 bg-white text-slate-900 border border-stone-300 rounded-xl hover:bg-stone-50 disabled:opacity-50 shrink-0"
+                        onClick={() => void handleSendQuickMessage(m.match_id, peerKey)}
+                        className="p-2 border border-stone-300 bg-white text-slate-900 rounded-xl hover:bg-stone-100 disabled:opacity-50 shrink-0"
                         title="送出訊息"
                       >
                         <Send className="w-3.5 h-3.5" />
@@ -444,10 +493,11 @@ export default function ChatPage({
                     </div>
                   </div>
 
+                  {/* LINE / IG 聯絡方式 */}
                   <div className="grid grid-cols-1 gap-2">
-                    <div className="p-2.5 rounded-xl border border-emerald-200 bg-emerald-50/60 flex items-center justify-between gap-2">
+                    <div className="p-2.5 rounded-xl border border-stone-200 bg-white flex items-center justify-between gap-2">
                       <div className="min-w-0">
-                        <div className="text-[10px] font-semibold text-emerald-700">LINE ID</div>
+                        <div className="text-[10px] font-semibold text-slate-500">LINE ID</div>
                         <div className="text-xs font-mono font-medium text-slate-900 truncate">
                           {peer.line_id || '未提供'}
                         </div>
@@ -455,7 +505,7 @@ export default function ChatPage({
                       <button
                         type="button"
                         onClick={() => handleCopy(lineKey, peer.line_id)}
-                        className="px-2.5 py-1.5 text-[11px] bg-emerald-700 text-white rounded-lg hover:bg-emerald-600 flex items-center gap-1 shrink-0"
+                        className="px-2.5 py-1.5 text-[11px] border border-stone-300 bg-white text-slate-900 rounded-lg hover:bg-stone-100 flex items-center gap-1 shrink-0"
                       >
                         {copiedKey === lineKey ? (
                           <>
@@ -469,7 +519,7 @@ export default function ChatPage({
                       </button>
                     </div>
 
-                    <div className="p-2.5 rounded-xl border border-stone-200 bg-stone-50 flex items-center justify-between gap-2">
+                    <div className="p-2.5 rounded-xl border border-stone-200 bg-white flex items-center justify-between gap-2">
                       <div className="min-w-0">
                         <div className="text-[10px] font-semibold text-slate-500">Instagram</div>
                         <div className="text-xs font-mono font-medium text-slate-900 truncate">
@@ -479,7 +529,7 @@ export default function ChatPage({
                       <button
                         type="button"
                         onClick={() => handleCopy(igKey, peer.ig_account)}
-                        className="px-2.5 py-1.5 text-[11px] bg-slate-800 text-white rounded-lg hover:bg-slate-700 flex items-center gap-1 shrink-0"
+                        className="px-2.5 py-1.5 text-[11px] border border-stone-300 bg-white text-slate-900 rounded-lg hover:bg-stone-100 flex items-center gap-1 shrink-0"
                       >
                         {copiedKey === igKey ? (
                           <>
@@ -603,15 +653,18 @@ export default function ChatPage({
         </div>
       )}
 
-      {/* 螢幕中央個人資料卡（聊天室對象皆已認識，底部顯示文字「已認識」） */}
       <MemberDetailModal
         peer={viewingPeer}
         isMatched={true}
         onClose={() => setViewingPeer(null)}
-        onGoToMatches={(matchId) => {
+        onGoToMatches={(targetId) => {
           setViewingPeer(null);
           setSection('unlocked');
-          matchCardRefs.current[matchId]?.scrollIntoView({
+          const matchedCard = sortedUnlockedMatches.find(
+            (m) => m.match_id === targetId || String(m.peer?.user_id) === String(targetId)
+          );
+          const refKey = matchedCard?.match_id || targetId;
+          matchCardRefs.current[refKey]?.scrollIntoView({
             behavior: 'smooth',
             block: 'start',
           });
