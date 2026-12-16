@@ -1,15 +1,16 @@
 -- ==========================================================
--- TableMate ½Ò¦ñ ¡X §¹¾ã MVP ©w®×ª© Schema, RLS, RPC & Seed
--- ª½±µ¾ã¬q¶K¤J Supabase SQL Editor °õ¦æ§Y¥i§¹¦¨«Ø®w
+-- TableMate èª²ä¼´ â€” å®Œæ•´ MVP å®šæ¡ˆç‰ˆ Schema, RLS, RPC & Seed
+-- çµ±ä¸€ä½¿ç”¨ muter_id ä½œç‚ºéœéŸ³åå–®ç™¼èµ·è€…æ¬„ä½
+-- æ•´æ®µè²¼å…¥ Supabase SQL Editor åŸ·è¡Œå³å¯å®Œæ•´å»ºåº«
 -- ==========================================================
 create extension if not exists pgcrypto;
 
--- 1. ¨Ï¥ÎªÌ¸ê®Æªí¡]§tÀY¶K»P LINE / IG Äæ¦ì¡^
+-- 1. ä½¿ç”¨è€…è³‡æ–™è¡¨ï¼ˆå«éš±ç§èˆ‡ LINE / IG æ¬„ä½ï¼‰
 create table if not exists public.users (
   user_id uuid primary key references auth.users(id) on delete cascade,
   nccu_email text unique not null check (nccu_email ~* '@(g\.)?nccu\.edu\.tw$'),
   nickname text not null,
-  department text not null default '¬Fªv¤j¾Ç',
+  department text not null default 'æ”¿æ²»å¤§å­¸',
   avatar_url text default '',
   bio text default '',
   interests text[] default '{}',
@@ -19,7 +20,7 @@ create table if not exists public.users (
   created_at timestamptz default now()
 );
 
--- 2. ½Òµ{Á`ªí
+-- 2. èª²ç¨‹ç¸½è¡¨
 create table if not exists public.courses (
   course_id uuid primary key default gen_random_uuid(),
   semester text not null default '115-1',
@@ -32,7 +33,7 @@ create table if not exists public.courses (
   unique (semester, course_code, time_slots)
 );
 
--- 3. ­Ó¤H­×½Ò²M³æ
+-- 3. å€‹äººä¿®èª²æ¸…å–®
 create table if not exists public.user_courses (
   user_id uuid references public.users(user_id) on delete cascade,
   course_id uuid references public.courses(course_id) on delete cascade,
@@ -40,7 +41,7 @@ create table if not exists public.user_courses (
   primary key (user_id, course_id)
 );
 
--- 4. ³æ¦ê°Î¦W¥N¸¹¬M®gªí¡]¨ü RLS ÄY®æ­­¾\¡A¨¾ F12 ¦×·j¡^
+-- 4. é›™ç›²åŒ¿åä»£è™Ÿæ˜ å°„è¡¨ï¼ˆå— RLS åš´æ ¼é™é–±ï¼Œé˜² F12 è‚‰æœï¼‰
 create table if not exists public.thread_tokens (
   token_id uuid primary key default gen_random_uuid(),
   thread_id uuid not null,
@@ -49,7 +50,7 @@ create table if not exists public.thread_tokens (
   unique (thread_id, user_id)
 );
 
--- 5. °Î¦W½Òµ{°Q½×¦ê
+-- 5. åŒ¿åèª²ç¨‹è¨è«–ä¸²
 create table if not exists public.posts (
   post_id uuid primary key default gen_random_uuid(),
   thread_id uuid not null default gen_random_uuid(),
@@ -64,7 +65,7 @@ create table if not exists public.posts (
   created_at timestamptz default now()
 );
 
--- 5a. °Î¦W°Q½×¯d¨¥
+-- 5a. åŒ¿åè¨è«–ç•™è¨€
 create table if not exists public.post_comments (
   comment_id uuid primary key default gen_random_uuid(),
   post_id uuid not null references public.posts(post_id) on delete cascade,
@@ -75,13 +76,13 @@ create table if not exists public.post_comments (
   downvotes int not null default 0,
   report_count int not null default 0,
   is_folded boolean not null default false,
-  created_at timestamptz not null default now()
+  created_at timestamptz default now()
 );
 
 create index if not exists post_comments_post_created_idx
   on public.post_comments(post_id, created_at);
 
--- 6. °t¹ï»PÂùª¼ÁÜ½ĞÀÉ¡]§t is_muted ÀR­µ§éÅ|¼Ğ°O¡^
+-- 6. é…å°èˆ‡é›™ç›²é‚€è«‹æª”ï¼ˆå« is_muted éœéŸ³æ©Ÿæœƒæ¨™è¨˜ï¼‰
 create table if not exists public.matches_invites (
   match_id uuid primary key default gen_random_uuid(),
   sender_id uuid not null references public.users(user_id) on delete cascade,
@@ -97,7 +98,7 @@ alter table public.matches_invites
   add column if not exists target_token_id uuid
   references public.thread_tokens(token_id) on delete set null;
 
--- 6a. °t¹ï²á¤Ñ«Ç°T®§
+-- 6a. é…å°èŠå¤©å®¤è¨Šæ¯
 create table if not exists public.match_messages (
   message_id uuid primary key default gen_random_uuid(),
   match_id uuid not null references public.matches_invites(match_id) on delete cascade,
@@ -109,21 +110,35 @@ create table if not exists public.match_messages (
 create index if not exists idx_match_messages_match_id_created
   on public.match_messages(match_id, created_at asc);
 
--- 7. ÀR­µ§éÅ|¦W³æ¡]§t¨p¦³³Æ§Ñ¿ı¡^
+-- 7. éœéŸ³æ©Ÿæœƒåå–®ï¼ˆçµ±ä¸€ä½¿ç”¨ muter_idï¼‰
 create table if not exists public.mute_list (
-  owner_id uuid references public.users(user_id) on delete cascade,
+  muter_id uuid references public.users(user_id) on delete cascade,
   muted_id uuid references public.users(user_id) on delete cascade,
   private_memo text default '',
   created_at timestamptz default now(),
-  primary key (owner_id, muted_id)
+  primary key (muter_id, muted_id)
 );
 
--- 8. ÀËÁ|¼f®Ö»P±Ó·P¦r®w
+-- è‹¥æ—¢æœ‰è³‡æ–™è¡¨åŸæœ¬ä½¿ç”¨ owner_idï¼Œè‡ªå‹•å°é½Šæ”¹åç‚º muter_id
+do $$
+begin
+  if exists (
+    select 1 from information_schema.columns
+    where table_schema = 'public' and table_name = 'mute_list' and column_name = 'owner_id'
+  ) and not exists (
+    select 1 from information_schema.columns
+    where table_schema = 'public' and table_name = 'mute_list' and column_name = 'muter_id'
+  ) then
+    alter table public.mute_list rename column owner_id to muter_id;
+  end if;
+end $$;
+
+-- 8. æª¢èˆ‰å¯©æ ¸èˆ‡æ•æ„Ÿå­—åº«
 create table if not exists public.reports (
   report_id uuid primary key default gen_random_uuid(),
   reporter_id uuid not null references public.users(user_id) on delete cascade,
   target_post_id uuid not null references public.posts(post_id) on delete cascade,
-  reason text not null default 'ªÀ¸sÀËÁ|',
+  reason text not null default 'åŒå­¸æª¢èˆ‰',
   status text not null default 'pending' check (status in ('pending', 'folded_kept', 'deleted')),
   created_at timestamptz default now(),
   unique (reporter_id, target_post_id)
@@ -133,7 +148,7 @@ create table if not exists public.sensitive_keywords (
   keyword text primary key
 );
 
--- ¤½¶}°Î¦W¶K¤åÀËµøªí¡]¹jÂ÷ user_id¡^
+-- å…¬é–‹åŒ¿åè²¼æ–‡æª¢è¦–è¡¨ï¼ˆéš”é›¢ user_idï¼‰
 create or replace view public.anonymous_posts_view as
 select
   p.post_id, p.thread_id, p.course_id, p.token_id,
@@ -142,7 +157,7 @@ select
 from public.posts p
 join public.thread_tokens t on p.token_id = t.token_id;
 
--- ¶È¦^¶Ç­×½ÒªÌ¥i¨£ªº°Î¦W¯d¨¥¸ê°T¡A¤£¼ÉÅS¯d¨¥ªÌ user_id
+-- åƒ…å›å‚³ä¿®èª²è€…å¯è¦‹çš„åŒ¿åç•™è¨€è³‡è¨Šï¼Œçµ•ä¸æš´éœ²ç•™è¨€è€… user_id
 create or replace view public.anonymous_comments_view as
 select
   c.comment_id, c.post_id, c.thread_id, c.token_id,
@@ -157,7 +172,7 @@ where exists (
 );
 
 -- ==========================================================
--- RLS Åv­­³]©w
+-- RLS æ¬Šé™è¨­å®š
 -- ==========================================================
 alter table public.users enable row level security;
 alter table public.courses enable row level security;
@@ -234,17 +249,17 @@ grant select on public.match_messages to authenticated;
 
 drop policy if exists "mute_manage_own" on public.mute_list;
 create policy "mute_manage_own" on public.mute_list for all to authenticated
-  using (auth.uid() = owner_id) with check (auth.uid() = owner_id);
+  using (auth.uid() = muter_id) with check (auth.uid() = muter_id);
 
 drop policy if exists "reports_insert_own" on public.reports;
 create policy "reports_insert_own" on public.reports for insert to authenticated
   with check (auth.uid() = reporter_id);
 
 -- ==========================================================
--- ®Ö¤ß RPC ¨ç¦¡¡]­ì¤l©Ê¥æ©ö¡^
+-- æ ¸å¿ƒ RPC å‡½å¼ï¼ˆåŸå­æ€§äº¤æ˜“ï¼‰
 -- ==========================================================
 
--- 1. ½Ä°óÀË¬d¨Ã¥[½Ò
+-- 1. è¡å ‚æª¢æŸ¥ä¸¦åŠ èª²
 create or replace function public.enroll_course_safe(p_course_id uuid)
 returns jsonb language plpgsql security definer set search_path = public as $$
 declare
@@ -252,11 +267,11 @@ declare
   v_conflict_name text;
 begin
   if auth.uid() is null then
-    return jsonb_build_object('ok', false, 'error', '½Ğ¥ıµn¤J¦A¥[¤J½Òµ{');
+    return jsonb_build_object('ok', false, 'error', 'è«‹å…ˆç™»å…¥å†åŠ å…¥èª²ç¨‹');
   end if;
   select time_slots into v_target_slots from public.courses where course_id = p_course_id;
   if v_target_slots is null then
-    return jsonb_build_object('ok', false, 'error', '§ä¤£¨ì¦¹½Òµ{');
+    return jsonb_build_object('ok', false, 'error', 'æ‰¾ä¸åˆ°æ­¤èª²ç¨‹');
   end if;
   select c.course_name into v_conflict_name
   from public.user_courses uc
@@ -265,7 +280,7 @@ begin
   limit 1;
 
   if v_conflict_name is not null then
-    return jsonb_build_object('ok', false, 'error', '®É¬q½Ä°ó¡G»P¤w¿ï½Òµ{¡u' || v_conflict_name || '¡v­«Å|');
+    return jsonb_build_object('ok', false, 'error', 'æ™‚æ®µè¡å ‚ï¼šèˆ‡å·²é¸èª²ç¨‹ã€Œ' || v_conflict_name || 'ã€é‡ç–Š');
   end if;
 
   insert into public.user_courses(user_id, course_id) values (auth.uid(), p_course_id)
@@ -274,7 +289,7 @@ begin
 end;
 $$;
 
--- 2. ÀH»İ«Ø½Ò¨ÃÀË¬d½Ä°ó
+-- 2. éš¨éœ€å»ºèª²ä¸¦æª¢æŸ¥è¡å ‚
 create or replace function public.create_and_enroll_course_safe(
   p_course_code text,
   p_course_name text,
@@ -289,10 +304,10 @@ declare
   v_created boolean := false;
 begin
   if auth.uid() is null then
-    return jsonb_build_object('ok', false, 'error', '½Ğ¥ıµn¤J¦A«Ø¥ß½Òµ{');
+    return jsonb_build_object('ok', false, 'error', 'è«‹å…ˆç™»å…¥å†å»ºç«‹èª²ç¨‹');
   end if;
   if array_length(p_time_slots, 1) is null then
-    return jsonb_build_object('ok', false, 'error', '½Ğ¦Ü¤Ö¤Ä¿ï¤@­Ó©T©w¤W½Ò®É¬q');
+    return jsonb_build_object('ok', false, 'error', 'è«‹è‡³å°‘å‹¾é¸ä¸€å€‹å›ºå®šä¸Šèª²æ™‚æ®µ');
   end if;
 
   insert into public.courses (semester, course_code, course_name, professor, time_slots, created_by)
@@ -321,7 +336,7 @@ begin
 end;
 $$;
 
--- 3. °Î¦Wµo¤å¡]°ÊºA UUID + ±Ó·P¦r¾B½ª¡^
+-- 3. åŒ¿åç™¼æ–‡ï¼ˆå‹•æ…‹ UUID + æ•æ„Ÿå­—éæ¿¾ï¼‰
 create or replace function public.create_anonymous_post_safe(
   p_course_id uuid,
   p_title text,
@@ -340,7 +355,7 @@ begin
   if not exists (
     select 1 from public.user_courses where user_id = auth.uid() and course_id = p_course_id
   ) then
-    return jsonb_build_object('ok', false, 'error', '½Ğ¥ı¥[¤J¦¹½Òµ{¦Aµo¤å');
+    return jsonb_build_object('ok', false, 'error', 'è«‹å…ˆåŠ å…¥è©²èª²ç¨‹å†ç™¼æ–‡');
   end if;
 
   for v_kw in select keyword from public.sensitive_keywords loop
@@ -351,7 +366,7 @@ begin
     v_clean_content := replace(v_clean_content, v_kw.keyword, '***');
   end loop;
 
-  v_display_uuid := '°Î¦W #' || upper(substring(replace(gen_random_uuid()::text, '-', '') from 1 for 4));
+  v_display_uuid := 'åŒ¿å #' || upper(substring(replace(gen_random_uuid()::text, '-', '') from 1 for 4));
 
   insert into public.thread_tokens (thread_id, user_id, display_uuid)
   values (v_thread_id, auth.uid(), v_display_uuid)
@@ -364,7 +379,7 @@ begin
 end;
 $$;
 
--- 3a. ¦P½Ò¯d¨¥¡]¦P¦ê°Î¦W¥N¸¹ + ±Ó·P¦r¾B½ª¡^
+-- 3a. åŒä¸²ç•™è¨€ï¼ˆåŒä¸²åŒ¿åä»£è™Ÿ + æ•æ„Ÿå­—éæ¿¾ï¼‰
 create or replace function public.create_anonymous_comment_safe(
   p_post_id uuid,
   p_content text
@@ -380,28 +395,28 @@ declare
   v_comment public.post_comments;
 begin
   if auth.uid() is null then
-    return jsonb_build_object('ok', false, 'error', '½Ğ¥ıµn¤J¦A¯d¨¥');
+    return jsonb_build_object('ok', false, 'error', 'è«‹å…ˆç™»å…¥å†ç•™è¨€');
   end if;
   if v_content = '' then
-    return jsonb_build_object('ok', false, 'error', '¯d¨¥¤º®e¤£¥iªÅ¥Õ');
+    return jsonb_build_object('ok', false, 'error', 'ç•™è¨€å…§å®¹ä¸å¯ç©ºç™½');
   end if;
 
   select * into v_post from public.posts where post_id = p_post_id;
   if not found then
-    return jsonb_build_object('ok', false, 'error', '§ä¤£¨ì³o«h°Q½×');
+    return jsonb_build_object('ok', false, 'error', 'æ‰¾ä¸åˆ°é€™å‰‡è¨è«–');
   end if;
   if not exists (
     select 1 from public.user_courses
     where user_id = auth.uid() and course_id = v_post.course_id
   ) then
-    return jsonb_build_object('ok', false, 'error', '½Ğ¥ı¥[¤J¦¹½Òµ{¦A¯d¨¥');
+    return jsonb_build_object('ok', false, 'error', 'è«‹å…ˆåŠ å…¥è©²èª²ç¨‹å†ç•™è¨€');
   end if;
 
   select token_id, display_uuid into v_token_id, v_display_uuid
   from public.thread_tokens
   where thread_id = v_post.thread_id and user_id = auth.uid();
   if v_token_id is null then
-    v_display_uuid := '°Î¦W #' || upper(substring(replace(gen_random_uuid()::text, '-', '') from 1 for 4));
+    v_display_uuid := 'åŒ¿å #' || upper(substring(replace(gen_random_uuid()::text, '-', '') from 1 for 4));
     insert into public.thread_tokens(thread_id, user_id, display_uuid)
     values (v_post.thread_id, auth.uid(), v_display_uuid)
     returning token_id into v_token_id;
@@ -438,7 +453,7 @@ begin
 end;
 $$;
 
--- 4. ±À / ¼N»P¦Û°Ê§éÅ|
+-- 4. æ¨ / å™“èˆ‡è‡ªå‹•æŠ˜ç–Š
 create or replace function public.vote_post_safe(p_post_id uuid, p_action text)
 returns jsonb language plpgsql security definer set search_path = public as $$
 begin
@@ -450,20 +465,20 @@ begin
         is_folded = case when (downvotes + 1 - upvotes) >= 5 then true else is_folded end
     where post_id = p_post_id;
   else
-    return jsonb_build_object('ok', false, 'error', 'µL®Äªº¾Ş§@');
+    return jsonb_build_object('ok', false, 'error', 'ç„¡æ•ˆçš„æ“ä½œ');
   end if;
   return jsonb_build_object('ok', true);
 end;
 $$;
 
--- 4a. ¯d¨¥±À / ¼N»P¦Û°Ê§éÅ|
+-- 4a. ç•™è¨€æ¨ / å™“èˆ‡è‡ªå‹•æŠ˜ç–Š
 create or replace function public.vote_comment_safe(p_comment_id uuid, p_action text)
 returns jsonb language plpgsql security definer set search_path = public as $$
 declare
   v_comment public.post_comments;
 begin
   if p_action not in ('upvote', 'downvote') then
-    return jsonb_build_object('ok', false, 'error', 'µL®Äªº¾Ş§@');
+    return jsonb_build_object('ok', false, 'error', 'ç„¡æ•ˆçš„æ“ä½œ');
   end if;
 
   update public.post_comments c
@@ -483,7 +498,7 @@ begin
   returning c.* into v_comment;
 
   if not found then
-    return jsonb_build_object('ok', false, 'error', '§ä¤£¨ì¯d¨¥©Î©|¥¼¥[¤J¦¹½Òµ{');
+    return jsonb_build_object('ok', false, 'error', 'æ‰¾ä¸åˆ°ç•™è¨€æˆ–å°šæœªåŠ å…¥è©²èª²ç¨‹');
   end if;
   return jsonb_build_object(
     'ok', true,
@@ -494,10 +509,10 @@ begin
 end;
 $$;
 
--- ¯d¨¥ÀËÁ|¹F 3 ¦¸¦Û°Ê§éÅ|
+-- ç•™è¨€æª¢èˆ‰é” 3 æ¬¡è‡ªå‹•æŠ˜ç–Š
 create or replace function public.report_comment_safe(
   p_comment_id uuid,
-  p_reason text default 'ªÀ¸sÀËÁ|'
+  p_reason text default 'åŒå­¸æª¢èˆ‰'
 )
 returns jsonb language plpgsql security definer set search_path = public as $$
 declare
@@ -510,7 +525,7 @@ begin
     join public.user_courses uc on uc.course_id = p.course_id
     where c.comment_id = p_comment_id and uc.user_id = auth.uid()
   ) then
-    return jsonb_build_object('ok', false, 'error', '§ä¤£¨ì¯d¨¥©Î©|¥¼¥[¤J¦¹½Òµ{');
+    return jsonb_build_object('ok', false, 'error', 'æ‰¾ä¸åˆ°ç•™è¨€æˆ–å°šæœªåŠ å…¥è©²èª²ç¨‹');
   end if;
 
   update public.post_comments
@@ -526,8 +541,8 @@ begin
 end;
 $$;
 
--- 5. ÀËÁ|»P¦Û°Ê§éÅ|¡]ÀËÁ| >= 3¡^
-create or replace function public.report_post_safe(p_post_id uuid, p_reason text default 'ªÀ¸sÀËÁ|')
+-- 5. æª¢èˆ‰èˆ‡è‡ªå‹•æŠ˜ç–Šï¼ˆæª¢èˆ‰ >= 3ï¼‰
+create or replace function public.report_post_safe(p_post_id uuid, p_reason text default 'åŒå­¸æª¢èˆ‰')
 returns void language plpgsql security definer set search_path = public as $$
 begin
   insert into public.reports(reporter_id, target_post_id, reason)
@@ -544,7 +559,7 @@ begin
 end;
 $$;
 
--- 6. Âùª¼ÁÜ½Ğ¡]µL¨C¶g¤W­­¡A§tÀR­µ§éÅ|§PÂ_¡^
+-- 6. é›™ç›²é‚€è«‹ï¼ˆç„¡åç„¡å§“ï¼Œå«éœéŸ³æ©Ÿæœƒåˆ¤æ–·ï¼‰
 create or replace function public.send_double_blind_invite(p_target_token_id uuid)
 returns jsonb language plpgsql security definer set search_path = public as $$
 declare
@@ -553,10 +568,10 @@ declare
 begin
   select user_id into v_target_user from public.thread_tokens where token_id = p_target_token_id;
   if v_target_user is null then
-    return jsonb_build_object('ok', false, 'error', '§ä¤£¨ì¸Ó°Î¦Wµo¨¥ªÌ');
+    return jsonb_build_object('ok', false, 'error', 'æ‰¾ä¸åˆ°è©²åŒ¿åç™¼æ–‡è€…');
   end if;
   if v_target_user = auth.uid() then
-    return jsonb_build_object('ok', false, 'error', 'µLªk¹ï¦Û¤vµo°eÁÜ½Ğ');
+    return jsonb_build_object('ok', false, 'error', 'ç„¡æ³•å°è‡ªå·±ç™¼é€é‚€è«‹');
   end if;
 
   if exists (
@@ -565,12 +580,12 @@ begin
         or (sender_id = v_target_user and receiver_id = auth.uid()))
       and status <> 'declined'
   ) then
-    return jsonb_build_object('ok', false, 'error', '§A¤w¹ï¸Ó¦P¾Ç°e¥X¹LÁÜ½Ğ©Î¤w°t¹ï');
+    return jsonb_build_object('ok', false, 'error', 'ä½ å·²å°è©²åŒå­¸é€å‡ºéé‚€è«‹æˆ–å·²é…å°');
   end if;
 
   select exists (
     select 1 from public.mute_list
-    where owner_id = v_target_user and muted_id = auth.uid()
+    where muter_id = v_target_user and muted_id = auth.uid()
   ) into v_is_muted;
 
   insert into public.matches_invites(
@@ -584,7 +599,7 @@ begin
 end;
 $$;
 
--- 7. ¦P½Ò¥d¤ù¤¬Æg¡]card_like¡^
+-- 7. åŒèª²å¡äº’è®šï¼ˆcard_likeï¼‰
 create or replace function public.send_card_like_safe(p_target_user_id uuid)
 returns jsonb language plpgsql security definer set search_path = public as $$
 declare
@@ -593,7 +608,7 @@ declare
   v_match_id uuid;
 begin
   if p_target_user_id = auth.uid() then
-    return jsonb_build_object('ok', false, 'error', 'µLªk¹ï¦Û¤v«öÆg');
+    return jsonb_build_object('ok', false, 'error', 'ç„¡æ³•å°è‡ªå·±æŒ‰è®š');
   end if;
 
   select match_id into v_reverse_id
@@ -605,7 +620,7 @@ begin
     update public.matches_invites set status = 'matched', is_muted = false where match_id = v_reverse_id;
     return jsonb_build_object(
       'ok', true, 'matched', true, 'status', 'matched', 'match_id', v_reverse_id,
-      'message', '¤¬Æg¦¨¥\¡IÂù¤è¤w¸ÑÂê LINE / IG¡C'
+      'message', 'äº’è®šæˆåŠŸï¼é›™æ–¹å·²è§£é– LINE / IGã€‚'
     );
   end if;
 
@@ -613,11 +628,11 @@ begin
     select 1 from public.matches_invites
     where sender_id = auth.uid() and receiver_id = p_target_user_id and status <> 'declined'
   ) then
-    return jsonb_build_object('ok', false, 'error', '§A¤w¹ï³o¦ì¦P¾Ç°e¥X¹LÁÜ½Ğ©Î«öÆg');
+    return jsonb_build_object('ok', false, 'error', 'ä½ å·²å°é€™ä½åŒå­¸é€å‡ºéé‚€è«‹æˆ–æŒ‰è®š');
   end if;
 
   select exists (
-    select 1 from public.mute_list where owner_id = p_target_user_id and muted_id = auth.uid()
+    select 1 from public.mute_list where muter_id = p_target_user_id and muted_id = auth.uid()
   ) into v_is_muted;
 
   insert into public.matches_invites(sender_id, receiver_id, source_type, status, is_muted)
@@ -625,12 +640,12 @@ begin
   returning match_id into v_match_id;
   return jsonb_build_object(
     'ok', true, 'matched', false, 'status', 'pending', 'match_id', v_match_id,
-    'message', '¤w°e¥X¦P½Ò¥d¤ù¦n·P¡I­Y¹ï¤è¦^Æg±N¦Û°Ê¸ÑÂê¡C'
+    'message', 'å·²é€å‡ºåŒèª²å¡å¥½æ„Ÿï¼è‹¥å°æ–¹å›è®šå°‡è‡ªå‹•è§£é–ã€‚'
   );
 end;
 $$;
 
--- 7a. ¶È¤¹³\¤w°t¹ï¦¨­û¶Ç°e°T®§¡A¨Ã¦b¼g¤J«e¾B½ª±Ó·P¦r
+-- 7a. åƒ…å…è¨±å·²é…å°é›™æ–¹å‚³é€è¨Šæ¯ï¼Œä¸¦åœ¨å¯«å…¥å‰éæ¿¾æ•æ„Ÿå­—
 create or replace function public.send_match_message_safe(
   p_match_id uuid,
   p_content text
@@ -642,17 +657,17 @@ declare
   v_message public.match_messages;
 begin
   if auth.uid() is null then
-    return jsonb_build_object('ok', false, 'error', '½Ğ¥ıµn¤J¦A¶Ç°e°T®§');
+    return jsonb_build_object('ok', false, 'error', 'è«‹å…ˆç™»å…¥å†å‚³é€è¨Šæ¯');
   end if;
   if v_content = '' then
-    return jsonb_build_object('ok', false, 'error', '°T®§¤º®e¤£¥iªÅ¥Õ');
+    return jsonb_build_object('ok', false, 'error', 'è¨Šæ¯å…§å®¹ä¸å¯ç©ºç™½');
   end if;
   if not exists (
     select 1 from public.matches_invites
     where match_id = p_match_id and status = 'matched'
       and (sender_id = auth.uid() or receiver_id = auth.uid())
   ) then
-    return jsonb_build_object('ok', false, 'error', '¥u¦³¤w°t¹ï¦¨­û¥i¥H¶Ç°e°T®§');
+    return jsonb_build_object('ok', false, 'error', 'åªæœ‰å·²é…å°é›™æ–¹å¯ä»¥å‚³é€è¨Šæ¯');
   end if;
 
   for v_kw in select keyword from public.sensitive_keywords where keyword <> '' loop
@@ -676,7 +691,7 @@ begin
 end;
 $$;
 
--- 8. ¦^À³ÁÜ½Ğ¡]¦P·N¸ÑÂê©ÎÀRÀq²¤¹L¡^
+-- 8. å›è¦†é‚€è«‹ï¼ˆåŒæ„å³è§£é™¤éœéŸ³éæ¿¾ï¼‰
 create or replace function public.respond_invite_safe(p_match_id uuid, p_accept boolean)
 returns jsonb language plpgsql security definer set search_path = public as $$
 begin
@@ -688,13 +703,13 @@ begin
 end;
 $$;
 
--- 9. ÀR­µ§éÅ|»P¨p¦³³Æ§Ñ¿ı
+-- 9. éœéŸ³æ©Ÿæœƒèˆ‡ç§å¯†å‚™å¿˜éŒ„ï¼ˆçµ±ä¸€ä½¿ç”¨ muter_idï¼‰
 create or replace function public.mute_user_safe(p_muted_id uuid, p_private_memo text default '')
 returns jsonb language plpgsql security definer set search_path = public as $$
 begin
-  insert into public.mute_list(owner_id, muted_id, private_memo)
-  values (auth.uid(), p_muted_id, coalesce(nullif(trim(p_private_memo), ''), '¤w¥[¤JÀR­µ§éÅ|'))
-  on conflict (owner_id, muted_id)
+  insert into public.mute_list(muter_id, muted_id, private_memo)
+  values (auth.uid(), p_muted_id, coalesce(nullif(trim(p_private_memo), ''), 'å·²åŠ å…¥éœéŸ³æ©Ÿæœƒ'))
+  on conflict (muter_id, muted_id)
   do update set private_memo = excluded.private_memo;
 
   update public.matches_invites
@@ -706,18 +721,18 @@ end;
 $$;
 
 -- ==========================================================
--- ¹w³]±Ó·P¦r®w»P 115-1 ½Ò°ó®i¥Ü¥Î½Òµ{ Seed Data
+-- é è¨­æ•æ„Ÿå­—åº«èˆ‡ 115-1 èª²å ‚å±•ç¤ºç”¨èª²ç¨‹ Seed Data
 -- ==========================================================
 insert into public.sensitive_keywords (keyword)
-values ('¥Õ·ö'),('¥ÕÃ¨'),('´¼»Ù'),('¼oª«'),('©U§£'),('¥h¦º'),('§C¯à'),('¸£´İ'),('¾a¥_'),('ºu³J')
+values ('ç™½ç™¡'),('æ™ºéšœ'),('åƒåœ¾'),('å»¢ç‰©'),('ä¸‹æµ'),('æ»¾è›‹'),('ä½èƒ½'),('å»æ­»'),('å®¶æš´'),('å·æ‹')
 on conflict do nothing;
 
 insert into public.courses (semester, course_code, course_name, professor, time_slots)
 values
-  ('115-1', '306012001', '¨t²Î¤ÀªR»P³]­p', '³¯±Ğ±Â', array['TUE_7', 'TUE_8']),
-  ('115-1', '306008001', '¸ê®Æµ²ºc', 'ªL±Ğ±Â', array['MON_3', 'MON_4']),
-  ('115-1', '041005001', '¼Æ¦ì³Ğ·s»P³Ğ·~¹ê§@', '§d±Ğ±Â', array['WED_11', 'WED_12', 'WED_13']),
-  ('115-1', '302011001', '°]°ÈºŞ²z¡]´ú¸Õ½Ä°ó¥Î¡^', '¤ı±Ğ±Â', array['TUE_8'])
+  ('115-1', '306012001', 'ç³»çµ±åˆ†æèˆ‡è¨­è¨ˆ', 'é™³æ•™æˆ', array['TUE_7', 'TUE_8']),
+  ('115-1', '306008001', 'è³‡æ–™çµæ§‹', 'æ—æ•™æˆ', array['MON_3', 'MON_4']),
+  ('115-1', '041005001', 'æ•¸ä½å‰µæ–°èˆ‡å‰µæ¥­å¯¦ä½œ', 'å¼µæ•™æˆ', array['WED_11', 'WED_12', 'WED_13']),
+  ('115-1', '302011001', 'è²¡å‹™ç®¡ç†ï¼ˆæ¸¬è©¦è¡å ‚ç”¨ï¼‰', 'ç‹æ•™æˆ', array['TUE_8'])
 on conflict do nothing;
 
 grant select on public.anonymous_posts_view to authenticated;
@@ -730,4 +745,3 @@ grant execute on function public.create_anonymous_comment_safe(uuid, text) to au
 grant execute on function public.vote_comment_safe(uuid, text) to authenticated;
 grant execute on function public.report_comment_safe(uuid, text) to authenticated;
 grant execute on function public.send_match_message_safe(uuid, text) to authenticated;
-
