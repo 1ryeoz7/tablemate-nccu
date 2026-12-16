@@ -11,86 +11,84 @@
 ## 一、 產品介紹 (Product Introduction)
 
 ### 1.1 背景與核心痛點
-大學生在校園生活中面臨兩大矛盾的社交與學習痛點：
-1. **課業求助缺乏低門檻管道：** 選修同一門課的同學彼此不認識，遇到課程吸收不良或作業疑問時，既不敢在實名群組發問，也難以找到同堂課同學討論。
-2. **傳統交友缺乏校園安全感與互動界線：** 市面交友軟體充斥校外人士與詐騙風險；而在緊密的校園生活圈中，直接拒絕或封鎖認識的同學容易引發尷尬與社交報復壓力。
+大學生在校園生活中面臨兩項相連的需求：
+
+1. **課業求助缺乏低門檻管道：** 同修學生彼此不熟，遇到課程疑問時，可能不敢在實名群組發問，也不易找到同堂課同學交流。
+2. **校園社交需要清楚的互動界線：** 學生希望認識同課夥伴，也需要保有拒絕、暫停互動與整理邀請的空間。校園熟人網絡讓直接拒絕或封鎖可能帶來尷尬。
 
 ### 1.2 雙軌制解決方案
-本專案打造一款專屬於校內學生的「雙軌制微型社群 Web App」：
-* **軌道一（匿名課程討論串）：** 以「課程」為單位，每篇討論串動態配發隨機代號，讓同堂課學生無壓力發問、互相解答，並透過「推噓計數與軟性折疊」維持討論品質。
-* **軌道二（雙向同意實名社交）：** 透過校園信箱認證確保 100% 在校生身分；支援同課名片互讚，以及在匿名討論串發起「雙盲交友邀請」，唯有雙方皆同意後才揭露實名卡片並開啟私聊，並搭配「單向影子封鎖」消除一切人情摩擦。
+TableMate 是以政大校園課程為情境的行動優先 Web App 原型，提供課業交流與同課社交兩條互相連結的使用路徑：
+
+* **軌道一（匿名課程討論串）：** 以課程為入口，使用者匿名發問並以 `post_comments` 留言回覆；每位使用者在每個討論串各有一組匿名代號。推／噓、檢舉計數與敏感字遮蔽協助降低不友善內容的曝光；達門檻的貼文或留言會折疊，仍保留原始內容。
+* **軌道二（雙向同意社交）：** 使用者可從同課成員卡片按讚，或對匿名發問者／留言者送出雙盲邀請。邀請經雙方同意或互相按讚後，建立聊天室並解鎖配對對象的實名資料與 LINE／Instagram 聯絡方式。使用者可將對象加入「靜音折疊」，隱藏對方聊天室、將其待確認邀請收進靜音夾，並為自己留下私有備忘錄。
+* **安全關懷介面：** 發文、留言、聊天室訊息草稿／內容與靜音備忘錄會比對本機關鍵詞表，對命中內容顯示關懷資源提示。該提示是前端關鍵詞偵測與資源呈現，不會自動通報、判定危機或取代人工／專業協助。
 
 ### 1.3 專案價值假設 (Value Hypothesis)
 * **中文版：**
-  > 如果我們提供給**渴望同堂課業互助、且重視互動界線的在校大學生（初期以政大在校生為主）**一款行動應用程式（Mobile Web App），讓他們能夠 **(1) 透過衝堂互斥機制隨需建立並加入專屬課表**、**(2) 在單串動態匿名的課程討論區安心發問並享有自動折疊防護**，以及 **(3) 透過雙盲邀請與單向影子封鎖自由掌控實名交友界線**，他們將會使用它，因為**它能打造一個 100% 校園認證、零人情壓力且高安全感的雙軌社群，讓學生既能低門檻獲得課業解答，又能安心拓展同課人脈，徹底消除外部詐騙與拒絕他人的社交摩擦**。
+  > 如果我們為**需要課業互助、也重視互動界線的政大學生**提供一款行動優先 Web App，讓他們能夠 **(1) 查看並管理一週課表、加入或隨需建立課程並檢查時段衝堂**、**(2) 在課程討論串匿名發問、留言並使用推噓檢舉與折疊機制**，以及 **(3) 透過同課卡片互讚或雙盲邀請，在雙方同意後開始聊天並查看聯絡方式**，他們將更容易取得同課學習協助並建立合意的校園連結；靜音折疊與私有備忘錄則提供可由使用者自行管理的互動界線。
 * **英文版：**
-  > If we provide **verified university students (starting with NCCU students) who want academic peer support and safe campus networking** with a mobile app that allows them to **join or create conflict-free course schedules on demand**, **discuss coursework anonymously in course-specific threads protected by soft auto-moderation**, and **transition to real-name chats via double-blind invitations with one-way shadowbanning**, they will use it because **it offers a 100% campus-verified, low-pressure space where they can freely get academic help from real classmates and build meaningful connections without the fear of scams, awkward rejections, or social retaliation**.
+  > If we provide **NCCU students who want academic peer support and clear social boundaries** with a mobile-first web app that lets them **(1) manage a weekly course schedule with on-demand course creation and time-conflict checks**, **(2) ask questions and reply anonymously in course threads with voting, reporting, and folding**, and **(3) connect through same-course likes or double-blind invitations, with chat and contact details unlocked after mutual consent**, they can get help from classmates and build campus connections while retaining control over unwanted interactions through mute folders and private notes.
 
 ---
 
 ## 二、 專案範疇與功能總覽 (Project Scope & Features)
 
 ### 2.1 專案範圍內 (In-Scope)
-1. **校園身分認證模組：** 透過 `@nccu.edu.tw` / `@g.nccu.edu.tw` 校園信箱 OTP 驗證（或限網域 Google OAuth），確保 100% 在校學生。
-2. **隨需課表與衝堂防呆模組：**
-   * 支援課程代碼與關鍵字檢索（前端內建 Debounce 防抖與重複字推薦，匯流同課學生）。
-   * 若系統尚無該課程，支援學生填寫課碼、課名、教授與固定上課時段「隨需建課」。
-   * **衝堂互斥限制：** 強制同一時段僅能加入一門課程，防堵幽靈帳號亂加課。
-3. **課程匿名討論串與三層過濾模組：**
-   * **單串動態 UUID：** 同一使用者在不同討論串擁有獨立隨機代號，阻斷跨貼文肉搜。
-   * **軟性自動審核（先折疊、不刪除）：** 結合敏感字詞遮蔽、群眾推噓與檢舉計數；當「淨噓數達 5 次」或「檢舉達 3 次」時自動折疊掩蔽畫面，保留資料庫原始紀錄並由管理員人工裁決是否永久刪除，防堵惡意揪團檢舉。
-4. **雙軌配對與私密聊天室模組：**
-   * **實名互讚配對：** 瀏覽同課或興趣推薦卡片，雙方互讚即解鎖一對一私聊。
-   * **匿名雙盲邀請：** 可對匿名討論串中的優質回答者發送「交個朋友」邀請（受每週配額限制），雙方皆同意才揭露實名卡片。
-5. **黑名單與黑洞防禦模組：**
-   * **單向影子封鎖（Shadowban）：** 封鎖者立即隱藏聊天室；被封鎖者仍可正常發送訊息且畫面顯示送出，但後端靜默中斷推送。
-   * **邀請石沉大海（黑洞引擎）：** 黑名單狀態下發送的交友邀請會被標記為靜默抑制（維持假倒數），對方完全不會收到推播通知。
-   * **私有社交備忘錄：** 瀏覽檔案時提示已加入黑名單與個人備忘標籤，避免誤按讚。
+1. **校園身分認證與個人資料：** 登入頁固定顯示 `@g.nccu.edu.tw` 輸入後綴；驗證層接受 `@nccu.edu.tw` 與 `@g.nccu.edu.tw`。首次註冊以 Supabase Auth 密碼註冊並完成信箱驗證（輸入驗證碼或點驗證連結），之後可使用信箱與密碼登入。Supabase Client 啟用 `persistSession`、自動更新 Token 與 URL Session 偵測；另保留 6 位數 OTP 登入入口。首次登入若個人資料未完成，App 會開啟 Onboarding 個人資料表單。離線 Demo 提供快捷切換展示帳號。
+2. **全週課表與課堂資訊卡：** 顯示週一至週五、08:00–21:00 的節次課表；課程搜尋可依課名、課碼、教師篩選，採 300ms 防抖。使用者可加入既有課程，或填寫課碼、課名、教師及固定時段隨需建課。`enroll_course_safe` 與 `create_and_enroll_course_safe` 以 `time_slots` 陣列交集檢查衝堂。點擊課程可開啟課堂資訊卡，檢視教師、時段、教室／課程資料、展開成員名單、開啟成員個人資料卡與關係狀態，或直達該課討論串。課堂成員也可由卡片送出同課按讚。
+3. **匿名課程討論與留言：** 使用者必須先加入課程，才能在課程討論串發文或留言。貼文包含標題及內容；留言存於 `post_comments`。同一使用者在同一 `thread_id` 共用代號，不同討論串使用不同代號。貼文與留言均支援推、噓、檢舉；淨噓數達 5（`downvotes - upvotes >= 5`）或檢舉數達 3 時設為折疊，前端可展開檢視，資料不會因折疊而刪除。敏感字會以 `***` 遮蔽；貼文、留言與聊天室文字另可顯示危機關懷提示。此計數目前不是每位使用者限投一次的完整投票系統。
+4. **雙軌配對：**「同課認識」頁依使用者已加入課程列出同課成員與關係狀態；單向按讚建立 `pending` 邀請，對方回讚後轉為 `matched`。討論串發問者或留言者可收到雙盲邀請；接收者同意後轉為配對並解鎖實名資料及 LINE／Instagram。接收者可靜默略過。現行 Schema 與測試未實作每週邀請配額。
+5. **聊天室與聯絡方式揭露：**「配對解鎖」頁先列待確認、聊天室與靜音夾三區；使用者點擊聊天室名單後，才進入滿版三層 Flexbox 對話框（固定標頭、可捲動訊息區、固定輸入區），訊息以左右氣泡及時間呈現。聊天室支援文字訊息與敏感字遮蔽；配對成功後可查看／複製對方 LINE 與 Instagram。程式以一般資料讀寫載入訊息，未使用 Supabase Realtime 訂閱或推播。
+6. **靜音折疊與私有備忘錄：** 以 `mute_list(muter_id, muted_id, private_memo)` 保存使用者自己的靜音對象和備忘錄。靜音後，對象從發起者的聊天室名單隱藏；對方送給發起者的待確認或後續邀請會以 `is_muted` 標記並收進靜音夾，不列入待確認紅點。使用者可以查看／編輯備忘錄、清除靜音邀請或解除靜音。這是由接收者端整理的靜音折疊，**不是**後端攔截對方訊息的「影子封鎖」：已配對聊天訊息沒有依 `mute_list` 靜默丟棄的實作。
+7. **使用者介面與展示支援：** 四個主頁籤為「課表」、「討論串」、「同課認識」、「配對解鎖」。手機版全螢幕顯示；桌面版使用等比例手機框，視窗寬度達 900px 時顯示 E2E Demo 控制台，提供 Demo 帳號切換、資料重設與展示場景導覽。關懷提示會依自我傷害、暴力／威脅／性平、校園霸凌三類關鍵詞分類並顯示求助資源。
 
 ### 2.2 專案範圍外 (Out-of-Scope)
-* **不串接校務選課系統 API：** 避免高昂授權成本與系統綁定，改以「隨需建課＋時段衝堂互斥」取代。
-* **不支援即時語音 / 視訊通話：** 聚焦於輕量化文字與討論串互動，降低頻寬與伺服器負載。
-* **不開發獨立網頁版管理後台（MVP 階段）：** 初期檢舉裁決與帳號停權直接透過雲端資料庫（Supabase Table Editor）與預設 RPC 執行，節省前端開發工時。
+* 不串接政大校務選課系統 API；課程資料由 Schema Seed 與使用者隨需建立維護，並非校務課程資料的即時同步。
+* 不支援語音／視訊通話、原生 iOS／Android App、即時訊息推播或即時 Realtime 聊天。
+* 不含獨立管理後台、完整檢舉裁決工作流程、帳號停權介面或人工審核派工；Schema 有 `reports` 與 `account_status` 欄位，但目前前端沒有管理者操作頁面。
+* 不含正式外部 SMTP 服務採購、正式網域部署、付費資料庫託管或正式營運承諾；驗證信是否可寄送取決於部署環境的 Supabase Auth 郵件設定。
+* 不把關鍵詞偵測視為 AI 語意理解、危機通報或醫療／法律服務；偵測結果僅觸發畫面上的關懷提示。
+
+### 2.3 雙模式執行架構（離線 Demo 與 Supabase 雲端）
+`src/lib/supabaseClient.js` 以 `VITE_SUPABASE_URL` 與 `VITE_SUPABASE_ANON_KEY` 是否同時存在決定 `isSupabaseEnabled`：
+
+| 模式 | 資料來源與登入 | 用途與限制 |
+| :--- | :--- | :--- |
+| 離線 Demo | `demoStore.js` 以 `localStorage` 保存種子資料與操作結果；支援快速切換內建展示帳號及重設資料。OTP Demo 為流程展示，不寄送真實郵件。 | 無需 Supabase 專案即可展示主要業務流程；資料留在目前瀏覽器，不代表雲端同步或多裝置資料。 |
+| Supabase 雲端 | Supabase Auth、PostgreSQL、RLS、View 與 RPC；前端透過 `track1Repo.js`、`track2Repo.js` 存取。 | 需先設定環境變數並套用 `supabase/final_mvp_schema.sql`；真實郵件能力依 Supabase Auth 設定。此 Prototype 未實作 Realtime 推播。 |
+
+兩種模式共用頁面和 Repository 介面，但儲存、身分驗證及部分操作由各自實作提供；測試檔目前主要驗證 Demo Repository。跨模式資料自動同步並未實作。
+
+### 2.4 安全與危機關懷防護機制
+* **校園信箱格式檢查：** 前端 AuthContext 與資料庫 `users.nccu_email` 限定政大網域；此為信箱網域格式及 Auth 驗證流程，不代表專案已與校務學籍系統核實在學身分。
+* **匿名顯示與資料存取：** Schema 提供 `thread_tokens`、`anonymous_posts_view`、`anonymous_comments_view`，匿名留言 View 限同課修課者檢視；課程操作、發文、留言、配對、回覆、傳訊與靜音也有 RPC／RLS 規則。離線 Demo 使用本機資料，不具有雲端 RLS 保護。
+* **安全界線：** `final_mvp_schema.sql` 中 `users_read_all` 允許所有已驗證使用者 SELECT `users` 全列欄位，包含 LINE／Instagram 欄位；雖然前端 Repository 只在配對後請求聯絡方式，單靠現有 RLS 無法保證欄位層級保密。正式上線前應收緊資料表欄位權限（例如拆分私密聯絡資訊或以受控 RPC 提供），並實際驗證匿名 View、RPC 權限和所有 RLS 政策。
+* **敏感字及危機關懷：** `src/config/keywords.js` 的不雅詞表會在發文、留言、個人資料、備忘錄、訊息等適用流程遮蔽文字；危機詞依 `SELF_HARM > ABUSE > BULLYING` 順序做字串比對，顯示專線與校內資源。這是提示性前端功能，非自動內容審查或通報。
+* **靜音行為：** 靜音資料僅由 `muter_id` 管理，`private_memo` 僅供本人介面查看。其目前控制配對名單及邀請顯示，不宣稱能阻斷已配對訊息送達或其他資料庫直接查詢。
 
 ---
 
 ## 三、 可行性、成本與效益分析
 
 ### 3.1 四大可行性統整 (Feasibility Analysis)
-1. **技術可行性（高 — 以產品邏輯取代技術壁壘）：**
-   * 捨棄難以取得授權的校務 API，利用「學期＋課碼＋時段」的衝堂互斥物理限制，自然防堵未修課的幽靈帳號。
-   * 搜尋欄導入前端防抖（Debounce）與重複字推薦，從源頭截斷無效連線，確保開學季選課高峰期資料庫不被查詢風暴擊垮。
-2. **營運可行性（中高 — 社群自治與零人工防護網）：**
-   * 不花大錢串接 AI 語意審查，改以簡單計數規則（淨噓 5 次或檢舉 3 次）完成第一輪自動折疊過濾。
-   * 主打「先折疊、不刪除」，既能迅速掩蔽有毒言論，又能完美迴避「惡意揪團檢舉」導致正確解答被錯殺的爭議，最終刪除權保留由團隊人工裁決。
-3. **經濟可行性（極高 — 雲端資料庫四效合一與精準投資）：**
-   * 採用 Web App 營運（省下 App Store $99/年 與 Google Play $25 費用），每月僅需千元採用付費雲端資料庫託管（BaaS），單一月費即同時解決「伺服器防休眠、Transaction 交易穩定、自動 7 日快照備份、流量監控」四大需求。
-   * 每年投入小額預算購買專屬網域（如 `nccu-course.tw`），建立校園平台信任感，並避免在 Dcard、LINE 等社群張貼推廣網址時被系統判定為垃圾訊息（Spam）。
-4. **資安合規可行性（中高 — 基本功即防禦力）：**
-   * 符合學生專案預算，不採購昂貴商用資安設備，改用免費開源工具（如 OWASP ZAP）進行上線前基礎弱點掃描，並沿用開源隱私權條款範本。
-   * 從程式碼與資料庫層級落實基本防禦（參數化查詢防 SQL Injection、輸入跳脫防 XSS、RLS 權限隔離真實身分映射表）。
+1. **技術可行性（原型可行）：** React、Vite、Tailwind 與 Supabase JS 組成單頁 Web App；Repository 將 Demo 與雲端資料路徑分開。固定時段使用字串陣列並由 RPC 交集檢查衝堂；課表搜尋採前端 300ms 防抖。實作不依賴校務 API。Prototype 已涵蓋課表、匿名互動、同課配對、邀請與聊天室主要操作。
+2. **營運可行性（需補管理流程）：** 敏感字遮蔽、貼文／留言折疊和關懷提示可提供初步使用者回饋；折疊不刪除資料。惟目前沒有管理後台或人工裁決工作流程，`reports` 資料表不能視為已完成社群審核營運機制；若試辦，需另行安排申訴受理、資料查閱權限與人工處理流程。
+3. **經濟可行性（Prototype 成本低，營運費待估）：** Vite 靜態前端與 Supabase BaaS 可降低原型建置成本；實際託管、郵件派發、網域、備份、流量與維運費須依選用方案及用量重新估算。現有程式與文件沒有承諾每月固定費用、備份天數或服務等級，應在正式試辦前另行確認。
+4. **資安與隱私可行性（具基礎設計，需上線前補強）：** Schema 啟用 RLS，部分匿名資料透過 View，敏感操作設有 RPC，前端文字使用 React 一般文字節點顯示。仍須檢查權限最小化、使用者欄位曝露、RPC 授權、錯誤與濫用情境；本專案測試不是滲透測試，尚無 OWASP ZAP 或正式資安稽核結果。
 
 ### 3.2 成本結構分析 (Cost Analysis)
-
-| 成本類別 | 項目名稱 | 預估金額 / 工時 | 說明與必要性評估 |
+| 成本類別 | 項目名稱 | 預估／現況 | 說明 |
 | :--- | :--- | :--- | :--- |
-| **顯性成本**<br>(每月約 NT$1,000–2,000) | **雲端資料庫與主機託管 (BaaS)** | **NT$800–1,500 / 月** | 採用 Supabase Pro / Firebase Blaze。確保 WebSocket 毫秒級不斷線與 Transaction 原子性（防止黑名單與影子封鎖狀態出錯的底線），並內建 7 日備份與監控。 |
-| **顯性成本** | **專屬網域名稱** | **NT$500–1,000 / 年** | 建立校園安全信任門檻，避免免費子網域引發釣魚疑慮，並防止社群推廣連結遭擋。 |
-| **顯性成本** | **驗證信派發與資安工具** | **NT$0（初期）** | 善用 SendGrid / Resend 免費額度派發 OTP，搭配 OWASP ZAP 開源掃描。 |
-| **隱性成本**<br>(團隊無形投資) | **開發與工程時間成本** | **商業等值 15–28 人月**<br>*(學生團隊 10 週實際約 2.5 人月)* | 若依業界全職工程師規格實作完整狀態交易與黑洞機制，商業機會成本破百萬；學生團隊於 10 週課餘時間透過 BaaS 服務吸收此開發心力。 |
-| **隱性成本** | **輪值審核與情緒勞動** | **每週 4–8 小時** | 自動折疊後，遇重大霸凌或申訴案件需由團隊成員輪值人工調閱與裁決停權。 |
-| **隱性成本** | **冷啟動推廣耗損** | **課餘地推心力** | 匿名討論區需跨越最低人數門檻，初期需投入時間與系學會及大班課程宣傳突破網路效應。 |
+| 原型建置 | React/Vite 前端與業務邏輯 | 已由學生團隊完成 Prototype | 以現有程式為準；本表不把估算人月視為已核實工時。 |
+| 雲端服務 | Supabase Auth／PostgreSQL／前端部署 | 依實際方案及用量估算 | 專案支援 Supabase 雲端模式，但程式碼不代表已購買 Pro 方案、備份或 SLA。 |
+| 信件服務 | Supabase Auth 驗證信 | 依 Supabase 郵件設定與用量估算 | 目前未在程式碼中串接獨立 SMTP 供應商。 |
+| 網域與營運 | 專屬網域、推廣、客服與人工審核 | 尚未納入 Prototype | 若封閉試辦再估列預算、人力及資料保存責任。 |
+| 維護成本 | 缺陷修正、Schema 維護、權限檢查 | 持續性團隊工時 | 雙模式 Repository、資料遷移、雲端政策和用戶回饋都需維護。 |
 
 ### 3.3 效益分析與試辦 KPIs (Benefits & KPIs)
-* **量化效益 (Quantitative Benefits)：**
-  * **管理工時驟降：** 透過前置敏感字攔截與計數自動折疊，預期降低管理員 **80%** 的人工審核工時。
-  * **校園覆蓋率：** 上線首月目標透過隨需建課機制，覆蓋政大 **30%** 核心熱門通識與必修課程。
-  * **核心追蹤指標 (KPIs)：** 週活躍使用者數（WAU）、發問至獲得首個有效回覆的平均時間、雙盲交友「成功解鎖率」、後端黑洞引擎「無效請求攔截次數」。
-* **質化效益 (Qualitative Benefits)：**
-  * **學生端（極致心理防護）：** 影子封鎖與邀請石沉大海徹底拔除拒絕他人的尷尬與報復隱患，打造無摩擦社交。
-  * **教學端（知識庫永續）：** 「折疊取代刪除」保障優質解答與考古題不致消失；同儕互助有效降低重複性基礎問題寄到教授或助教信箱的頻率。
-  * **社群端（自治共創風氣）：** 隨需建課與推噓隱藏機制將管理權下放，培養學生對數位校園空間的自治責任感。
-  * **商業端（無邊界跨校擴張力）：** 無校務 API 綁定，未來僅需修改「信箱網域後綴（如 `@ntu.edu.tw`）」，即可近乎零成本橫向複製至全台大專院校。
+* **預期量化指標（需於試辦蒐集基準值）：** 週活躍使用者（WAU）、每門課發文／留言數、發問至首則回覆時間、雙盲邀請及同課按讚的接受／配對率、課程加入衝堂拒絕次數、折疊與檢舉量、靜音使用量。現階段沒有足夠使用者資料證明固定改善百分比或校園覆蓋率。
+* **質化效益：** 匿名討論降低首次提問的心理門檻；課堂資訊卡讓課表、同課成員與討論入口串連；雙向同意降低未經同意揭露聯絡方式；靜音折疊及私人備忘錄讓使用者整理互動界線；關懷提示提供可見的求助資源入口。
+* **評估方式：** 試辦前定義事件與去識別化統計方式，避免將學籍、匿名代號或私人備忘錄直接納入公開分析；在確認隱私政策和權限前不啟動正式校園大規模試辦。
 
 ---
 
@@ -99,224 +97,335 @@
 ### 4.1 隨需建課與時段衝堂互斥流程
 ```mermaid
 flowchart TD
-    subgraph User [一般學生用戶]
-        A([開始：進入課表管理]) --> B[輸入課程代碼或關鍵字]
-        B --> C{搜尋結果有該課程?}
-        C -- 是 --> D[點選既有課程]
-        C -- 否 --> E[填寫隨需建課表單：課碼/課名/教授/固定時段]
-        H[檢視衝堂錯誤提示] --> Z([結束])
-        J[檢視已更新個人課表] --> Z
-    end
-
-    subgraph Frontend [前端介面]
-        B --> B1[觸發 Debounce 防抖與重複字推薦]
-        B1 --> C
-    end
-
-    subgraph Backend [後端與雲端資料庫]
-        D --> F[讀取使用者既有修課清單 User_Courses]
-        E --> F
-        F --> G{執行時段陣列交集比對：是否衝堂?}
-        G -- 是：時段重疊 --> H
-        G -- 否：無衝堂 --> I[寫入 Courses 若為新建 與 User_Courses]
-        I --> J
-    end
+    A([開始：開啟課表]) --> B[輸入課名、課碼或教師關鍵字]
+    B --> C[前端等待 300ms 防抖並篩選課程]
+    C --> D{找到課程？}
+    D -- 是 --> E[選擇課程並加入課表]
+    D -- 否 --> F[填寫課碼、課名、教師與固定時段]
+    F --> G[送出隨需建課]
+    E --> H[呼叫 enroll_course_safe]
+    G --> I[呼叫 create_and_enroll_course_safe]
+    H --> J{與既有課程 time_slots 重疊？}
+    I --> J
+    J -- 是 --> K[回傳衝堂錯誤並顯示前端提示]
+    J -- 否 --> L[寫入或取得 courses，新增 user_courses]
+    L --> M[重新載入課表並顯示成功回饋]
+    K --> Z([結束])
+    M --> N[點擊課程開啟課堂資訊卡或討論串]
+    N --> Z
 ```
 
-### 4.2 匿名雙盲邀請與單向影子封鎖（黑洞引擎）流程
+### 4.2 匿名雙盲邀請、同課互讚與靜音折疊流程
 ```mermaid
 flowchart TD
-    subgraph UserA [發起者 A]
-        A([開始：於匿名串點擊交個朋友]) --> B[發送雙盲交友邀請給代號 B]
-        D1[畫面顯示：邀請已送出並維持假倒數] --> Z([結束])
-        F1[解鎖雙方實名卡片並開啟私聊] --> Z
-    end
+    A([開始：從討論串或同課成員發起認識]) --> B{邀請來源？}
+    B -- 匿名發言者 --> C[以 thread_tokens.token_id 送出雙盲邀請]
+    B -- 同課成員 --> D[送出 card_like]
+    C --> E[建立 matches_invites，status=pending]
+    D --> E
+    E --> F{接收者已將發起者靜音？}
+    F -- 是 --> G[標記 is_muted=true，收進靜音夾，不列待確認紅點]
+    F -- 否 --> H[顯示於待確認邀請]
+    H --> I{接收者同意？}
+    I -- 否 --> J[status=declined；不建立聊天室]
+    I -- 是 --> K[status=matched，解除 is_muted]
+    D --> L{對方已有送出的 pending 按讚？}
+    L -- 是 --> K
+    L -- 否 --> E
+    K --> M[雙方解鎖配對資料與聊天室]
+    M --> N[使用者點選名單進入對話框並載入 match_messages]
+    N --> O[傳送文字；僅已配對成員可寫入]
+    G --> P[靜音者可在靜音夾查看或清除邀請]
+    J --> Z([結束])
+    O --> Z
+    P --> Z
+```
 
-    subgraph Backend [後端 Transaction 與黑洞引擎]
-        B --> C{檢查 A 本週邀請配額是否已滿?}
-        C -- 是 --> C1[回傳配額已達上限提示] --> Z
-        C -- 否 --> D{查詢 Thread_Tokens 並比對 Block_List：雙方有任一封鎖?}
-        D -- 是：觸發黑洞 --> D2[寫入狀態 Suppressed，不推播通知給 B]
-        D2 --> D1
-        D -- 否：正常流程 --> E[寫入狀態 Pending 並推播匿名邀請給 B]
-    end
-
-    subgraph UserB [接收者 B]
-        E --> F{B 是否同意揭露實名?}
-        F -- 同意 --> F2[更新狀態為 Matched] --> F1
-        F -- 拒絕或逾時 --> F3[靜默關閉邀請，不通知 A] --> Z
-    end
+### 4.3 註冊驗證與首次登入 Onboarding 流程
+```mermaid
+flowchart TD
+    A([開啟 App]) --> B{Supabase 環境變數齊全？}
+    B -- 否 --> C[進入離線 Demo；可選展示帳號]
+    B -- 是 --> D[輸入政大信箱前綴與密碼]
+    D --> E{選擇登入或首次註冊？}
+    E -- 註冊 --> F[Supabase Auth signUp 並寄驗證信]
+    F --> G[輸入驗證碼或點信件連結]
+    G --> H[Auth Session 建立並載入／建立 users Profile]
+    E -- 登入 --> I[signInWithPassword；persistSession 保留 Session]
+    I --> H
+    D --> J[可改用 OTP 寄送與驗證碼登入]
+    J --> H
+    C --> K[載入 Demo 使用者與 localStorage 資料]
+    H --> L{基本個人資料已完成？}
+    K --> L
+    L -- 否 --> M[開啟 ProfileModal 填寫 Onboarding 資料]
+    L -- 是 --> N[顯示四個主頁籤]
+    M --> N
+    N --> Z([結束])
 ```
 
 ---
 
 ## 五、 ERD（實體關聯圖與資料字典）
 
-本 ERD 與系統 DFD 資料儲存庫（`D1`–`D9`）完全對齊：
+以下 ERD 以 `supabase/final_mvp_schema.sql` 的實際資料表、主鍵及外鍵為準。`thread_id` 是貼文、留言與匿名代號的識別欄位，不存在獨立 `threads` 表；配對資料表名為 `matches_invites`，訊息表名為 `match_messages`。`reports` 目前只關聯貼文，留言檢舉以留言上的 `report_count` 計數。
 
 ```mermaid
 erDiagram
-    USERS ||--o{ USER_COURSES : "enrolls (D1)"
-    COURSES ||--o{ USER_COURSES : "has_students (D6)"
-    COURSES ||--o{ THREADS_POSTS : "contains (D7)"
-    USERS ||--o{ THREAD_TOKENS : "maps_anonymously"
-    THREADS_POSTS ||--o{ THREAD_TOKENS : "assigns_uuid"
-    USERS ||--o{ MATCHES_INVITES : "sends_or_receives (D2)"
-    MATCHES_INVITES ||--o{ MESSAGES : "hosts_chat (D4)"
-    USERS ||--o{ BLOCK_LIST : "blocks_or_blocked (D9)"
-    USERS ||--o{ REPORTS_KEYWORDS : "submits_report (D5)"
-    THREADS_POSTS ||--o{ REPORTS_KEYWORDS : "reported_target"
+    USERS ||--o{ USER_COURSES : enrolls
+    COURSES ||--o{ USER_COURSES : has_enrollments
+    USERS ||--o{ THREAD_TOKENS : owns_per_thread_token
+    THREAD_TOKENS ||--o{ POSTS : identifies_author
+    COURSES ||--o{ POSTS : contains
+    POSTS ||--o{ POST_COMMENTS : has_comments
+    THREAD_TOKENS ||--o{ POST_COMMENTS : identifies_commenter
+    USERS ||--o{ MATCHES_INVITES : sends
+    USERS ||--o{ MATCHES_INVITES : receives
+    THREAD_TOKENS o|--o{ MATCHES_INVITES : target_token
+    MATCHES_INVITES ||--o{ MATCH_MESSAGES : has_messages
+    USERS ||--o{ MATCH_MESSAGES : sends_message
+    USERS ||--o{ MUTE_LIST : muter
+    USERS ||--o{ MUTE_LIST : muted_user
+    USERS ||--o{ REPORTS : reports
+    POSTS ||--o{ REPORTS : reported_post
 
     USERS {
         uuid user_id PK
-        string nccu_email UK "政大信箱"
-        string department "系所"
-        string nickname "實名暱稱"
-        jsonb interests "興趣標籤"
-        string account_status "active / suspended"
+        text nccu_email UK
+        text nickname
+        text department
+        text avatar_url
+        text bio
+        text_array interests
+        text line_id
+        text ig_account
+        text account_status
+        timestamptz created_at
     }
-
     COURSES {
         uuid course_id PK
-        string semester "學期 (複合唯一鍵)"
-        string course_code "課程代碼 (複合唯一鍵)"
-        jsonb time_slots "固定時段陣列如 TUE_5 (複合唯一鍵)"
-        string course_name "課程名稱"
-        string professor "授課教師"
+        text semester
+        text course_code
+        text course_name
+        text professor
+        text_array time_slots
+        uuid created_by FK
+        timestamptz created_at
     }
-
     USER_COURSES {
         uuid user_id PK, FK
         uuid course_id PK, FK
-        timestamp joined_at
+        timestamptz joined_at
     }
-
-    THREADS_POSTS {
-        uuid post_id PK
-        uuid thread_id "所屬討論串 ID"
-        uuid course_id FK
-        uuid token_id FK "僅關聯匿名 Token，隔離 user_id"
-        text content "留言內容"
-        int upvotes "推數"
-        int downvotes "噓數"
-        int report_count "檢舉次數"
-        boolean is_folded "達閾值自動折疊"
-    }
-
     THREAD_TOKENS {
         uuid token_id PK
         uuid thread_id
-        uuid user_id FK "受 RLS 嚴格限閱"
-        string display_uuid "單串動態隨機代號"
+        uuid user_id FK
+        text display_uuid
     }
-
+    POSTS {
+        uuid post_id PK
+        uuid thread_id
+        uuid course_id FK
+        uuid token_id FK
+        text title
+        text content
+        int upvotes
+        int downvotes
+        int report_count
+        boolean is_folded
+        timestamptz created_at
+    }
+    POST_COMMENTS {
+        uuid comment_id PK
+        uuid post_id FK
+        uuid thread_id
+        uuid token_id FK
+        text content
+        int upvotes
+        int downvotes
+        int report_count
+        boolean is_folded
+        timestamptz created_at
+    }
     MATCHES_INVITES {
         uuid match_id PK
         uuid sender_id FK
         uuid receiver_id FK
-        string source_type "card_like / double_blind"
-        string status "pending / matched / suppressed"
+        text source_type
+        text status
+        boolean is_muted
+        uuid target_token_id FK
+        timestamptz created_at
     }
-
-    MESSAGES {
-        uuid msg_id PK
+    MATCH_MESSAGES {
+        uuid message_id PK
         uuid match_id FK
         uuid sender_id FK
         text content
-        boolean is_shadow_blocked "影子封鎖標記"
-        timestamp created_at
+        timestamptz created_at
     }
-
-    BLOCK_LIST {
-        uuid blocker_id PK, FK
-        uuid blocked_id PK, FK
-        string block_type "shadow_block / thread_mute"
-        string private_memo "個人備忘標籤"
+    MUTE_LIST {
+        uuid muter_id PK, FK
+        uuid muted_id PK, FK
+        text private_memo
+        timestamptz created_at
     }
-
-    REPORTS_KEYWORDS {
+    REPORTS {
         uuid report_id PK
         uuid reporter_id FK
         uuid target_post_id FK
-        string reason
-        string status "pending / folded_kept / deleted"
+        text reason
+        text status
+        timestamptz created_at
+    }
+    SENSITIVE_KEYWORDS {
+        text keyword PK
     }
 ```
+
+* `users.user_id` 對應 `auth.users.id`；`users.nccu_email` 唯一且以資料庫 CHECK 限定政大網域。
+* `courses` 以 `(semester, course_code, time_slots)` 唯一；`user_courses` 以 `(user_id, course_id)` 複合主鍵。
+* `thread_tokens` 以 `(thread_id, user_id)` 唯一；貼文、留言都只存 `token_id`，不直接存作者 `user_id`。
+* `matches_invites.source_type` 為 `card_like`／`double_blind`；`status` 為 `pending`／`matched`／`declined`。`is_muted` 是邀請折疊旗標，不是訊息封鎖欄位。
+* `mute_list` 以 `(muter_id, muted_id)` 為複合主鍵；`private_memo` 供發起靜音的使用者自行備註。
+* `sensitive_keywords` 為關鍵字資料表；目前前端也有 `src/config/keywords.js` 本機詞表。兩者不是自動同步機制。
 
 ---
 
 ## 六、 Test & Implementation Plans（測試與導入計畫）
 
 ### 6.1 系統測試計畫 (Test Plan)
-1. **單元測試 (Unit Testing)：**
-   * 驗證時段交集演算法（如 `["TUE_5", "TUE_6"]` 與 `["TUE_6", "TUE_7"]` 必須精準判定衝堂）。
-   * 驗證敏感字庫過濾器與單串動態 UUID 生成（同討論串固定代號、跨討論串完全不同）。
-2. **邊界與狀態一致性整合測試 (Integration & Edge-Case Testing)：**
-   * **影子封鎖與黑洞測試：** 模擬 A 封鎖 B 後，B 立即發送私訊與雙盲邀請，驗證後端 RPC 與 RLS 是否 100% 阻斷對 A 的推送，且 B 前端維持正常送出不報錯。
-   * **軟性折疊閾值測試：** 模擬 3 名獨立帳號檢舉同一則留言，驗證 `is_folded` 自動轉為 `true`，前端掩蔽內容但資料庫原始紀錄完整保留。
-3. **效能與基礎資安測試 (Performance & Security Testing)：**
-   * 測試搜尋列 Debounce（300ms）在高頻輸入時是否有效合併 API 請求。
-   * 使用 **OWASP ZAP** 進行基礎弱點掃描，驗證參數化查詢（防 SQLi）、輸入跳脫（防 XSS）以及前端 Network 封包絕無外洩匿名發文者之 `user_id`。
-4. **使用者驗收測試 (UAT)：** 邀請 10–15 位政大學生進行實機操作，驗證信箱驗證、隨需建課與匿名互動體驗。
+現有自動化測試由 `npm test` 執行 `node tests/domain.test.mjs`，使用 Node.js 內建 `node:assert/strict`，並以記憶體替身模擬 `localStorage`。目前 21 項測試全數通過；測試覆蓋的是 Demo 業務邏輯，不是瀏覽器 UI、Supabase 雲端或端對端整合測試。
+
+| 測試範圍 | 現有案例 |
+| :--- | :--- |
+| 課程與衝堂 | 重疊時段拒絕加課、不衝堂課程加入成功、隨需建課後立即加入且回傳相同課程 ID。 |
+| 敏感字與關懷偵測 | 貼文標題／內容、自介與聊天文字遮蔽；自我傷害、暴力／威脅、霸凌分類；多類同時命中時按風險優先序回傳。 |
+| 貼文與留言互動 | 貼文檢舉 3 次或淨噓達 5 折疊並保留內容；留言跨頁持久化、沿用同串匿名代號、敏感字遮蔽、檢舉 3 次及淨噓達 5 折疊。 |
+| 配對與邀請 | Demo 邀請無每週 3 次配額；對發起者靜音者送出邀請時標記 `is_muted`；同意後配對並解除旗標；同課互讚狀態同步、單向邀請不誤顯示發起方狀態、配對後才回傳 LINE／IG；可對匿名留言者發雙盲邀請。 |
+| 聊天與靜音 | 已配對成員才可送訊息、訊息持久化及敏感字遮蔽；加入新課不遺失既有訊息；`mute_list` 使用 `muter_id`／`muted_id` 欄位並可解除持久化。 |
+
+目前沒有專用 Vitest/Jest、元件測試、瀏覽器自動化、Supabase 測試專案、雲端聯調測試、效能測試、OWASP ZAP 掃描或 UAT 執行紀錄。這些項目如未來實際執行，應另行記錄結果，不列作既有測試成果。
 
 ### 6.2 分階段導入計畫 (Implementation Plan)
-1. **第一階段（展示原型期 Prototype — 期末 Demo 階段）：** 部署於雲端測試環境，使用模擬帳號與真實政大課表資料進行功能驗證與課堂發表。
-2. **第二階段（單校封閉試辦期 Closed Beta）：** 啟用付費雲端資料庫託管、綁定專屬網域與 7 日自動快照備份；鎖定政大 3–5 門大班必修或熱門通識課進行地推試辦，同步啟動團隊每週 4–8 小時輪值審核。
-3. **第三階段（全校擴張決策期 Scale Decision）：** 依據試辦期的 WAU、檢舉量與輪值負荷，評估申請校方創新創業補助並擴展至全校課程。
+1. **第一階段（已完成 Prototype）：** 已完成離線 Demo 與 Supabase 雲端雙模式原型；包含四個主頁籤、核心課程與社交流程、Supabase Schema／RLS／RPC 定案檔，以及 21 項 Demo 業務邏輯測試。雲端環境需由部署者提供 URL、Anon Key 並套用 Schema；目前測試結果不代表已完成雲端正式驗收或正式營運部署。
+2. **第二階段（封閉試辦規劃）：** 待完成隱私權限補強、Supabase 雲端聯調、管理與檢舉處理流程、正式郵件服務、資料保存政策及試辦同意流程後，再選擇少量課程進行受控測試。
+3. **第三階段（擴大評估）：** 依試辦的活躍、回覆、配對、檢舉與靜音指標，以及維運負荷和隱私檢核結果，評估是否擴大課程與使用者範圍；不得在缺少實際數據時宣稱覆蓋率或效益已達標。
 
 ---
 
 ## 七、 期末 Prototype 展示規劃（置於簡報最開頭 3.5 分鐘）
 
-為符合期末發表「**成品實作或 Prototype 展示最優先報告**」之規定，建議開頭直接展示以下三個核心操作場景（建議預錄流暢操作影片並備妥 Live 環境）：
-1. **場景一（課表防呆）：** 輸入關鍵字搜尋課程 $\rightarrow$ 演示隨需建課並故意勾選「衝堂時段」$\rightarrow$ 系統即時跳出衝堂阻擋提示。
-2. **場景二（匿名討論與軟性折疊）：** 以隨機代號於課程討論串發問 $\rightarrow$ 演示累積檢舉/噓數達標後，留言自動折疊為警告提示（點擊可展開或保留紀錄不誤刪）。
-3. **場景三（雙盲邀請與影子封鎖）：** 發送雙盲邀請並雙方同意解鎖實名卡片 $\rightarrow$ 演示 A 啟動「單向影子封鎖」後，B 畫面仍可正常傳訊，但 A 的聊天室完全不會收到任何訊息與通知。
+以桌面版 E2E Demo 控制台及兩個離線展示帳號演示；畫面寬度達 900px 時控制台可快速切換帳號及重設 Demo 資料。建議三段操作合計約 3.5 分鐘：
+
+1. **場景一（課表到課堂入口，約 60 秒）：** 登入展示帳號，展示週一至週五課表及 300ms 課程搜尋；開啟一門課的課堂資訊卡，展開成員、打開個人資料卡，再直達該課討論串。可用種子課程與重疊時段展示加課錯誤提示。
+2. **場景二（匿名發問、回覆及安全回饋，約 75 秒）：** 在討論串匿名發問並新增留言，輸入測試敏感詞確認以 `***` 遮蔽；以 Demo 點擊累積檢舉或噓數，展示折疊提示及檢視／重新折疊；可輸入測試危機關鍵詞，展示關懷資源 Banner。避免將提示描述成自動通報。
+3. **場景三（雙軌配對、聊天及靜音，約 75 秒）：** 由同課認識頁對成員按讚，透過控制台切換另一 Demo 帳號在「待確認」同意，確認解鎖後進入聊天室、查看配對資料及 LINE／IG；再展示靜音備忘錄、聊天室名單隱藏與靜音夾中的邀請。說明此機制是靜音折疊，不是訊息影子封鎖。
+
+如雲端模式展示，需事先確認 Supabase Auth、Schema、Seed、RLS／RPC、驗證信與兩組帳號；核心展示建議使用離線 Demo，避免外部郵件或網路延遲影響流程。課堂資訊卡、成員卡及聊天室均為目前 UI 可操作的展示節點。
 
 ---
 
 ## 八、 給其他 AI Agent 的架構、協作說明與注意事項
 
-若後續使用 Claude 或其他 AI Coding Agent 進行實作，請嚴格遵守以下「樂高式骨架開發規範」，避免跨對話合併衝突並最大化節省 Token：
+後續協作者應以目前程式碼與 `supabase/final_mvp_schema.sql` 為準，先閱讀相關頁面、Repository 和測試，再提出局部變更；下列項目描述現行架構及需要維持的約束，不代表尚未存在的機制已完成。
 
 ### 8.1 技術棧與標準資料夾結構
-* **前端：** React (Vite) + Tailwind CSS + React Router
-* **後端與資料庫：** Supabase (PostgreSQL + Auth + Realtime + RLS + RPC)
-* **專案目錄結構（Single Source of Truth）：**
+* **前端：** React 18、Vite 5、Tailwind CSS 3、Lucide React；單頁 App 以 `App.jsx` state 切換頁籤，沒有 React Router。
+* **雲端服務：** `@supabase/supabase-js` 2.x；Supabase Auth、PostgreSQL、RLS、View 與 RPC。前端使用 anon key；不得將 service-role key 放在瀏覽器。
+* **測試：** Node.js 內建測試腳本與 `node:assert/strict`，目前無額外測試框架。
+* **專案目錄（依目前檔案）：**
   ```text
-  src/
-  ├── lib/
-  │   └── supabaseClient.js      # 唯一 Supabase 連線實例
-  ├── context/
-  │   └── AuthContext.jsx        # 全站統一取得登入者 user 與 profile
-  ├── pages/
-  │   ├── LoginPage.jsx          # 頁面 1：政大信箱驗證登入
-  │   ├── CoursePage.jsx         # 頁面 2：課程搜尋、隨需建課、衝堂檢查
-  │   ├── ThreadPage.jsx         # 頁面 3：單串匿名討論、折疊、發送雙盲邀請
-  │   └── ChatPage.jsx           # 頁面 4：配對清單、一對一私聊、單向影子封鎖
-  └── App.jsx                    # 路由與導覽列骨架
+  .
+  ├── index.html
+  ├── package.json
+  ├── vite.config.js
+  ├── tailwind.config.js
+  ├── postcss.config.js
+  ├── tests/
+  │   └── domain.test.mjs
+  ├── docs/
+  │   ├── DEMO_DESIGN.md
+  │   └── team/                 # 團隊工作與驗收文件
+  ├── supabase/
+  │   ├── final_mvp_schema.sql  # 定案 Schema、RLS、View、RPC、Seed
+  │   └── schema.sql            # 早期 Schema；以定案檔為準
+  └── src/
+      ├── App.jsx               # 主殼層、四頁籤、全域課堂資訊卡
+      ├── main.jsx              # React 入口與 AuthProvider
+      ├── index.css
+      ├── config/
+      │   └── keywords.js       # 敏感詞與危機關懷詞表
+      ├── context/
+      │   └── AuthContext.jsx   # Demo／Supabase Auth、Profile
+      ├── components/
+      │   ├── MemberDetailModal.jsx
+      │   ├── MobileTableMateApp.jsx # 備用／舊版行動 UI 元件
+      │   ├── PhoneFrame.jsx    # 手機框與 E2E Demo 控制台
+      │   ├── ProfileModal.jsx
+      │   └── SafetyAlertBanner.jsx
+      ├── lib/
+      │   ├── demoStore.js      # localStorage Demo Repository 實作
+      │   ├── safetyService.js  # 危機詞分類與關懷文案
+      │   ├── supabaseClient.js # 唯一 Supabase Client
+      │   ├── track1Repo.js     # 課程、貼文、留言、同課配對
+      │   └── track2Repo.js     # 邀請、聊天室、靜音折疊
+      └── pages/
+          ├── CardMatchPage.jsx
+          ├── ChatPage.jsx
+          ├── CoursePage.jsx
+          ├── LoginPage.jsx
+          └── ThreadPage.jsx
   ```
 
 ### 8.2 開發協作與 5 大避坑注意事項
-1. **骨架先決原則：** 對話 1 僅建立 `schema.sql`、`AuthContext.jsx` 與 4 個空白頁面路由；確認資料庫與登入跑通後，再開獨立新對話分別實作 `CoursePage`、`ThreadPage`、`ChatPage`。
-2. **嚴防匿名 UUID 外洩：** 前端 `ThreadPage` **嚴禁直接查詢含 `user_id` 的資料表**，必須透過 PostgreSQL `VIEW` 或 `RPC` 僅回傳 `display_uuid` 與留言內容，確保瀏覽器 F12 無法肉搜真實身分。
-3. **影子封鎖與 Realtime 權限隔離：** 不可僅在前端隱藏被封鎖者的訊息；必須在寫入 `Messages` 時透過 Trigger 或 RPC 檢查 `Block_List` 並寫入 `is_shadow_blocked = true`，再由 Supabase RLS 規則阻斷對封鎖者的 `SELECT` 與 Realtime 推播。
-4. **時段格式標準化：** 建課時段強制使用「星期 × 節次」固定陣列（如 `["TUE_5", "TUE_6"]`），嚴禁自由文字輸入，確保衝堂交集邏輯 100% 準確。
-5. **雙盲配額與折疊計數原子化：** 「檢查每週邀請配額＋建立邀請」與「累計噓數/檢舉＋更新 `is_folded`」皆須包成 PostgreSQL RPC 函式，避免併發操作的競態條件（Race Condition）。
+1. **雙模式一致：** 業務頁面透過 `track1Repo`／`track2Repo` 存取資料；若新增操作，應同時評估 Demo (`demoStore.js`) 與 Supabase RPC／Query 路徑，避免兩模式互動結果不同。Demo 資料由 `localStorage` 儲存，不會自動同步至雲端。
+2. **Schema 變更需可重複套用：** 優先修改 `supabase/final_mvp_schema.sql`，提供相容既有資料的 `ALTER TABLE ... ADD COLUMN IF NOT EXISTS`／遷移步驟，並在套用後執行 `NOTIFY pgrst, 'reload schema';` 重新載入 PostgREST Schema Cache。同步更新 Repo、Demo Store、測試及本文件 ERD；不要將 `schema.sql` 舊版當成現況。
+3. **匿名與欄位最小權限：** 貼文／留言使用 `thread_tokens` 和匿名 View；不得在匿名畫面顯示對應的 `user_id`。新增雲端查詢時檢查 RLS、View 欄位和 RPC 權限，尤其注意現有 `users_read_all` 可讓已驗證用戶查詢全列（含聯絡方式）的限制；配對後才在 UI 顯示不是資料庫欄位隔離的替代品。只使用 anon key，不在前端使用 service-role key。
+4. **靜音語意及狀態：** `mute_list` 欄位為 `muter_id`／`muted_id`／`private_memo`；`is_muted` 表示邀請進入靜音夾，不等同訊息阻擋、黑洞、推播抑制服務或 Shadowban。任何文案、RPC 或政策若改變此語意，須同步更新 Demo、測試和文件。
+5. **介面層級與狀態回饋：** 維持頁面標頭 `z-30`、底部導覽 `z-20`、全域課堂資訊卡／模態 `z-[60]`、聊天室選單 `z-40` 的層級關係；新增浮層前檢查手機框、底部導覽與已開啟對話框的覆蓋。操作結果需呈現成功、錯誤或載入狀態，不以假成功取代 Repository 回傳。
+
+另：`.env` 與部署環境金鑰不可提交版控；前端只設定 `VITE_SUPABASE_URL` 和 `VITE_SUPABASE_ANON_KEY`。正式環境必須限制網域、Auth 設定及資料庫政策並進行權限驗證。
 
 ### 8.3 省 Token 標準前置指令模板（開新對話直接貼上）
 ```text
-你是一位資深全端工程師，正在協助我開發校園雙軌社群 Web App（React + Tailwind + Supabase）。
+你是一位資深全端工程師，正在協助我維護 TableMate 課伴（React 18 + Vite + Tailwind + Supabase JS）的既有 Prototype。
 
-【嚴格輸出規則（節省 Token）】
-1. 極簡回答：禁止寒暄、禁止總結、不要逐行解釋程式碼，除非我主動詢問。
-2. 局部修改：修改既有檔案時，只輸出「有變動的函式」或「修改前後對照」，嚴禁重印整個未修改的檔案。
-3. 資料庫優先：匿名隔離、衝堂檢查、影子封鎖優先用 Supabase RLS 與 PostgreSQL RPC 實作。
-4. 介面極簡：使用基礎 Tailwind class 即可，不需複雜動畫。
+【協作規則】
+1. 修改前先閱讀目標頁面、track1Repo.js／track2Repo.js、demoStore.js、相關測試與 supabase/final_mvp_schema.sql。
+2. 以目前程式與定案 Schema 為準；不要假設存在 React Router、Realtime 推播、管理後台、每週配額或影子封鎖。
+3. 新增業務功能時，同步檢查 Demo 與 Supabase 雙模式、錯誤／載入回饋、匿名欄位與 RLS 權限；聯絡方式僅應在配對後的介面流程揭露，並檢查雲端欄位權限。
+4. Schema 有變更時提供可重複套用的 ALTER／遷移 SQL，並補上 NOTIFY pgrst, 'reload schema'; 同步更新資料存取層、測試與 README ERD。
+5. 盡量局部修改並說明修改檔案與驗證結果；不得把未執行的雲端聯調、瀏覽器測試或資安檢查寫成已通過。
 
-【共用架構與 Schema】
-(貼上第五章之 ERD / schema.sql 與 AuthContext 用法)
+【共用架構】
+- 主入口：src/App.jsx；四個頁籤：CoursePage、ThreadPage、CardMatchPage、ChatPage。
+- 身分：src/context/AuthContext.jsx；Supabase 設定：src/lib/supabaseClient.js。
+- 資料層：src/lib/track1Repo.js、src/lib/track2Repo.js、src/lib/demoStore.js。
+- 安全提示：src/lib/safetyService.js、src/config/keywords.js、SafetyAlertBanner.jsx。
+- 定案資料庫：supabase/final_mvp_schema.sql；測試：npm test（tests/domain.test.mjs）。
 
-【本次對話唯一任務】
-請僅實作「(填入單一頁面，例如：CoursePage.jsx 與衝堂檢查 RPC)」。
+【本次唯一任務】
+請在此填入單一、可驗收的任務範圍。
 ```
+
+---
+
+## 本次主要修訂對照清單
+
+### 既有章節修訂重點
+* **第一章：** 將產品價值由「影子封鎖／假黑洞」調整為現有同課按讚、雙盲邀請、靜音折疊與私有備忘錄；補入 `post_comments`、危機關懷提示及其實際限制。
+* **第二章：** 對齊政大信箱固定後綴、密碼註冊及信箱驗證、OTP 備案、Onboarding、整週課表、課堂資訊卡、雙模式架構與四個頁籤；明確說明靜音不是訊息影子封鎖、雲端未做 Realtime、管理介面與 SMTP 等仍不在範圍。
+* **第三章：** 移除未由程式支援的費用、服務等級、備份與效益承諾；補述原型已完成事項及資安限制。
+* **第四章：** 更新課程與配對流程為實際 RPC／表名及 UI 狀態；新增註冊與首次登入流程圖，修正 Mermaid 節點及連線。
+* **第五章：** 以定案 Schema 重繪 ERD，涵蓋 11 張實際資料表、欄位、鍵與關聯；移除不存在的 `BLOCK_LIST`、`THREADS_POSTS`、`MESSAGES`、`MATCHES_INVITES` 舊命名混用，改列 `posts`、`post_comments`、`matches_invites`、`match_messages`、`mute_list` 等實際名稱。
+* **第六章：** 納入 `npm test` 執行結果與 21 項測試範圍，界定 Demo 單元業務邏輯測試和雲端／UI／E2E 測試的差異；第一階段改為已完成雙模式 Prototype。
+* **第七章：** 將展示情境改為可操作的課表資訊卡、匿名發問留言及安全提示、同課配對／聊天室／靜音夾動線，利用現有 E2E Demo 控制台和切換帳號。
+* **第八章：** 依 package 與實際目錄修正技術棧（移除 React Router、Realtime 已完成等錯誤描述），更新完整檔案樹、雙模式協作、Schema 遷移、匿名權限、靜音語意及 UI z-index 指引。
+
+### 本次新增的子標題／章節與新增原因
+* **2.3 雙模式執行架構（離線 Demo 與 Supabase 雲端）：** 說明 URL／Anon Key 開關、Demo 本機資料與雲端 Repo 路徑，避免將兩種模式及測試範圍混為一談。
+* **2.4 安全與危機關懷防護機制：** 整理關鍵詞過濾、關懷提示、匿名資料路徑及現有 `users_read_all` 欄位權限限制，避免宣稱未實作的保護。
+* **4.3 註冊驗證與首次登入 Onboarding 流程：** 補足實際登入、註冊、OTP 與個人資料流程。
+* **文件末尾「本次主要修訂對照清單」：** 依需求逐章列出內容校正及新增章節理由，供期末提案書與簡報審稿對齊。
