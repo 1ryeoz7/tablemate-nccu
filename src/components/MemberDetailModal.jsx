@@ -1,4 +1,4 @@
-﻿import React, { useEffect, useState } from "react";
+import React, { useEffect, useState } from "react";
 import { Heart, X, Check, Clock, Copy, CheckCheck, MessageCircle } from "lucide-react";
 
 const SENT_REQUESTS_KEY = "tablemate_sent_requests_v1";

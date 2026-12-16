@@ -1,4 +1,4 @@
-﻿import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect } from 'react';
 import { RefreshCw, Users, CheckCircle2, Smartphone } from 'lucide-react';
 
 const FRAME_WIDTH = 432;
@@ -60,7 +60,7 @@ export default function PhoneFrame({
           {children}
         </div>
         {currentUser && bottomNav && (
-          <div className="fixed bottom-0 inset-x-0 bg-white border-t border-stone-200 z-50 pb-[env(safe-area-inset-bottom)]">
+          <div className="fixed bottom-0 inset-x-0 bg-white border-t border-stone-200 z-20 pb-[env(safe-area-inset-bottom)]">
             {bottomNav}
           </div>
         )}
@@ -110,7 +110,7 @@ export default function PhoneFrame({
 
               {/* 底部四個圖標導覽列 */}
               {currentUser && bottomNav && (
-                <div className="relative bg-white border-t border-stone-200 shrink-0 z-50 pointer-events-auto">
+                <div className="relative bg-white border-t border-stone-200 shrink-0 z-20 pointer-events-auto">
                   {bottomNav}
                 </div>
               )}

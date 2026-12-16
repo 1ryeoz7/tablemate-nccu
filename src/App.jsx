@@ -1,4 +1,4 @@
-﻿import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import {
   Shield,
   BookOpen,
@@ -203,7 +203,7 @@ export default function App() {
   const [showProfileModal, setShowProfileModal] = useState(false);
 
   const [availableCourses, setAvailableCourses] = useState(DEMO_COURSES);
-  const [myCourses, setMyCourses] = useState([DEMO_COURSES[0]]);
+  const [myCourses, setMyCourses] = useState([]);
 
   // 全域課堂資訊卡狀態
   const [infoSheetCourse, setInfoSheetCourse] = useState(null);
@@ -454,6 +454,30 @@ export default function App() {
     return resolveRelationStatus(member, { isPending });
   };
 
+  useEffect(() => {
+    if (!currentUser?.user_id) return;
+    const doneKey = `tablemate_profile_completed_${currentUser.user_id}`;
+    const isCompletedLocally = localStorage.getItem(doneKey) === "1";
+    const emailPrefix = (currentUser.nccu_email || currentUser.email || "").split("@")[0];
+    const needsOnboarding =
+      !isCompletedLocally &&
+      (!currentUser.department?.trim() ||
+        !currentUser.nickname?.trim() ||
+        currentUser.nickname === emailPrefix);
+    if (needsOnboarding) {
+      setShowProfileModal(true);
+    }
+  }, [currentUser]);
+
+  const handleSaveProfile = async (payload) => {
+    const res = await updateProfile(payload);
+    if (res?.ok !== false && currentUser?.user_id) {
+      localStorage.setItem(`tablemate_profile_completed_${currentUser.user_id}`, "1");
+      setShowProfileModal(false);
+    }
+    return res;
+  };
+
   const navItems = [
     { key: "courses", label: "課表", icon: BookOpen },
     { key: "threads", label: "討論串", icon: MessageSquare },
@@ -464,7 +488,7 @@ export default function App() {
   const mobileBottomNav = (
     <nav
       aria-label="手機底部導覽"
-      className="relative z-50 grid grid-cols-4 py-1.5 bg-white pointer-events-auto"
+      className="relative z-20 grid grid-cols-4 py-1.5 bg-white pointer-events-auto"
     >
       {navItems.map((item) => {
         const Icon = item.icon;
@@ -594,7 +618,7 @@ export default function App() {
       {/* 全域課堂資訊卡 */}
       {infoSheetCourse && (
         <div
-          className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/45"
+          className="fixed inset-0 z-[60] flex items-end justify-center bg-slate-900/45"
           onClick={handleCloseCourseInfo}
         >
           <div
@@ -795,7 +819,7 @@ export default function App() {
         open={showProfileModal}
         currentUser={currentUser}
         onClose={() => setShowProfileModal(false)}
-        onSave={updateProfile}
+        onSave={handleSaveProfile}
       />
     </div>
   );

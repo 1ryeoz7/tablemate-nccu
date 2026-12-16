@@ -1,4 +1,4 @@
-﻿import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   Search,
   Plus,
@@ -673,7 +673,7 @@ export default function CoursePage({
       {selectedCourse && (
         <div
           role="presentation"
-          className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/45"
+          className="fixed inset-0 z-[60] flex items-end justify-center bg-slate-900/45"
           onClick={handleCloseCourseSheet}
         >
           <div
