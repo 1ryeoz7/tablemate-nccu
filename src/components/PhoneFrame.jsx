@@ -60,7 +60,7 @@ export default function PhoneFrame({
           {children}
         </div>
         {currentUser && bottomNav && (
-          <div className="fixed bottom-0 inset-x-0 bg-white border-t border-stone-200 z-40 pb-[env(safe-area-inset-bottom)]">
+          <div className="fixed bottom-0 inset-x-0 bg-white border-t border-stone-200 z-50 pb-[env(safe-area-inset-bottom)]">
             {bottomNav}
           </div>
         )}
@@ -79,7 +79,7 @@ export default function PhoneFrame({
           }}
           className="relative shrink-0"
         >
-          {/* iPhone 432x924 固定設計尺寸外框（深墨綠金屬感邊框） */}
+          {/* iPhone 432x924 固定設計尺寸外框 */}
           <div
             style={{
               width: FRAME_WIDTH,
@@ -89,11 +89,8 @@ export default function PhoneFrame({
             }}
             className="rounded-[54px] bg-gradient-to-b from-[#1f332c] via-[#15241f] to-[#0d1814] p-[13px] shadow-[0_24px_60px_-12px_rgba(15,23,42,0.45)] ring-1 ring-[#3d5a4f]/70 flex flex-col"
           >
-            {/* 裝置螢幕層：translateZ(0) 確保內部 fixed Modal 與彈窗皆鎖定在手機螢幕內 */}
-            <div
-              className="w-full h-full bg-stone-50 rounded-[42px] overflow-hidden flex flex-col relative"
-              style={{ transform: 'translateZ(0)' }}
-            >
+            {/* 裝置螢幕層 */}
+            <div className="w-full h-full bg-stone-50 rounded-[42px] overflow-hidden flex flex-col relative">
               {/* 模擬 iOS 狀態列與 Dynamic Island */}
               <div className="flex items-center justify-between px-7 pt-3.5 pb-2 bg-white text-[12px] font-semibold text-slate-900 shrink-0 select-none z-40">
                 <span>12:10</span>
@@ -111,9 +108,9 @@ export default function PhoneFrame({
                 {children}
               </div>
 
-              {/* 底部四個圖標導覽列（固定於手機螢幕底端） */}
+              {/* 底部四個圖標導覽列 */}
               {currentUser && bottomNav && (
-                <div className="bg-white border-t border-stone-200 shrink-0 z-30">
+                <div className="relative bg-white border-t border-stone-200 shrink-0 z-50 pointer-events-auto">
                   {bottomNav}
                 </div>
               )}
@@ -126,7 +123,7 @@ export default function PhoneFrame({
           </div>
         </div>
 
-        {/* 外置 E2E Demo 控制台（保留在 iPhone 外框旁，不污染正式 App 畫面） */}
+        {/* 外置 E2E Demo 控制台 */}
         {showSideConsole && (
           <aside
             style={{ width: SIDE_PANEL_WIDTH }}

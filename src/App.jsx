@@ -28,7 +28,6 @@ import CardMatchPage from "./pages/CardMatchPage";
 import ChatPage from "./pages/ChatPage";
 
 const DAY_CODE_TO_NUM = { MON: 1, TUE: 2, WED: 3, THU: 4, FRI: 5 };
-const DAY_NUM_TO_CODE = { 1: "MON", 2: "TUE", 3: "WED", 4: "THU", 5: "FRI" };
 const DAY_NUM_TO_LABEL = { 1: "週一", 2: "週二", 3: "週三", 4: "週四", 5: "週五" };
 const SENT_REQUESTS_KEY = "tablemate_sent_requests_v1";
 
@@ -165,17 +164,6 @@ function normalizeCourseForSheet(course) {
     };
   }
   return mapDbCourseToUi(course);
-}
-
-function buildTimeSlotsFromUi(dayNum, startTime, endTime) {
-  const code = DAY_NUM_TO_CODE[Number(dayNum)] || "MON";
-  const startH = Math.max(8, Math.floor(Number(String(startTime).split(":")[0]) || 9));
-  const endH = Math.max(startH + 1, Math.ceil(Number(String(endTime).split(":")[0]) || startH + 2));
-  const slots = [];
-  for (let h = startH; h < endH; h += 1) {
-    slots.push(`${code}_${Math.max(1, h - 7)}`);
-  }
-  return slots;
 }
 
 function loadJsonStorage(key, fallback) {
@@ -340,7 +328,6 @@ export default function App() {
     return matchedId || peer.match_id || peer.matchId || peer.user_id || peer.id || null;
   };
 
-  // 按下「互讚認識」：若雙方互讚則配對成功並建立聊天室，否則顯示「已申請」
   const handleFriendMemberFromSheet = async (memberId, memberObj) => {
     const member = memberObj || selectedSheetMember;
     if (!member) return { ok: false, error: "找不到這位同學" };
@@ -407,11 +394,14 @@ export default function App() {
   };
 
   const handleSelectTab = (nextTab) => {
-    if (nextTab === "threads" || nextTab === "cards") {
+    const normalizedTab = nextTab === "thread" ? "threads" : nextTab;
+    handleCloseCourseInfo();
+    setShowProfileModal(false);
+    if (normalizedTab === "threads" || normalizedTab === "cards") {
       setSelectedCourseId(null);
       setSelectedCourseMeta(null);
     }
-    setTab(nextTab);
+    setTab(normalizedTab);
   };
 
   const handleOpenCourseThread = (courseOrId) => {
@@ -439,86 +429,6 @@ export default function App() {
     setSentRequestIds([]);
     saveJsonStorage(SENT_REQUESTS_KEY, []);
     setTab("courses");
-  };
-
-  const handleSearchCourses = async (query) => {
-    const q = query.trim();
-    if (!isSupabaseEnabled || !supabase) {
-      return availableCourses;
-    }
-    const { data, error } = await supabase
-      .from("courses")
-      .select("*")
-      .or(`course_code.ilike.%${q}%,course_name.ilike.%${q}%,professor.ilike.%${q}%`)
-      .limit(30);
-
-    if (error || !Array.isArray(data)) {
-      return availableCourses;
-    }
-    return data.map(mapDbCourseToUi);
-  };
-
-  const handleAddCourseToSchedule = async (course) => {
-    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
-      String(course.id || "")
-    );
-
-    if (isSupabaseEnabled && supabase && currentUser?.user_id && isUuid) {
-      const { data, error } = await supabase.rpc("enroll_course_safe", {
-        p_course_id: course.id,
-      });
-      if (error) {
-        return { ok: false, error: error.message };
-      }
-      if (data && data.ok === false) {
-        return { ok: false, error: data.error || "此時段已有衝堂課程" };
-      }
-    }
-
-    setMyCourses((prev) => (prev.some((c) => c.id === course.id) ? prev : [...prev, course]));
-    return { ok: true };
-  };
-
-  const handleCreateCustomCourse = async (newCourse) => {
-    if (isSupabaseEnabled && supabase && currentUser?.user_id) {
-      const slots = buildTimeSlotsFromUi(
-        newCourse.day_of_week,
-        newCourse.start_time,
-        newCourse.end_time
-      );
-      const { data, error } = await supabase.rpc("create_and_enroll_course_safe", {
-        p_semester: "115-1",
-        p_course_code: newCourse.course_code || `CUSTOM-${String(Date.now()).slice(-4)}`,
-        p_course_name: newCourse.name,
-        p_professor: newCourse.instructor || "未填寫教師",
-        p_time_slots: slots,
-      });
-
-      if (error) {
-        return { ok: false, error: error.message };
-      }
-      if (data && data.ok === false) {
-        return { ok: false, error: data.error || "建立並加入課程失敗" };
-      }
-
-      const savedCourse = {
-        ...newCourse,
-        id: data?.course?.course_id || data?.course_id || newCourse.id,
-        course_id: data?.course?.course_id || data?.course_id || newCourse.id,
-        time_slots: slots,
-      };
-      setAvailableCourses((prev) =>
-        prev.some((c) => c.id === savedCourse.id) ? prev : [savedCourse, ...prev]
-      );
-      setMyCourses((prev) =>
-        prev.some((c) => c.id === savedCourse.id) ? prev : [...prev, savedCourse]
-      );
-      return { ok: true };
-    }
-
-    setAvailableCourses((prev) => [newCourse, ...prev]);
-    setMyCourses((prev) => [...prev, newCourse]);
-    return { ok: true };
   };
 
   const handleSwipeStart = (clientY) => {
@@ -552,7 +462,10 @@ export default function App() {
   ];
 
   const mobileBottomNav = (
-    <nav aria-label="手機底部導覽" className="grid grid-cols-4 py-1.5 bg-white">
+    <nav
+      aria-label="手機底部導覽"
+      className="relative z-50 grid grid-cols-4 py-1.5 bg-white pointer-events-auto"
+    >
       {navItems.map((item) => {
         const Icon = item.icon;
         const active = tab === item.key;
@@ -561,7 +474,7 @@ export default function App() {
             type="button"
             key={item.key}
             onClick={() => handleSelectTab(item.key)}
-            className={`relative flex flex-col items-center justify-center gap-0.5 py-1 text-[11px] font-medium transition ${
+            className={`relative flex flex-col items-center justify-center gap-0.5 py-1 text-[11px] font-medium cursor-pointer transition ${
               active ? "text-slate-900" : "text-slate-400 hover:text-slate-600"
             }`}
           >

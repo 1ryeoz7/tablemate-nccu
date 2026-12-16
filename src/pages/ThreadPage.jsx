@@ -1,887 +1,832 @@
-﻿import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+﻿import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
-  Search,
-  Plus,
+  ThumbsUp,
+  ThumbsDown,
+  Flag,
+  UserPlus,
+  Eye,
+  EyeOff,
   AlertTriangle,
-  Check,
-  X,
+  Clock,
+  ArrowLeft,
+  ChevronRight,
   MessageSquare,
-  ChevronUp,
-  ChevronDown,
-  Sparkles,
+  Send,
+  User,
+  X,
+  Check,
 } from 'lucide-react';
 import { track1Repo } from '../lib/track1Repo';
-import { track2Repo } from '../lib/track2Repo';
 import { useAuth } from '../context/AuthContext';
-import MemberDetailModal, {
-  getAvatarColor,
-  resolveRelationStatus,
-  syncMatchedPeerIds,
-} from '../components/MemberDetailModal';
+import { detectCrisisAlert } from '../lib/safetyService';
+import SafetyAlertBanner from '../components/SafetyAlertBanner';
 
-const DAYS = [
-  { key: 'MON', label: '一', fullLabel: '週一' },
-  { key: 'TUE', label: '二', fullLabel: '週二' },
-  { key: 'WED', label: '三', fullLabel: '週三' },
-  { key: 'THU', label: '四', fullLabel: '週四' },
-  { key: 'FRI', label: '五', fullLabel: '週五' },
-];
+const DB_INVITES_STORAGE_KEY = 'tablemate_double_blind_invites_v1';
 
-const PERIODS = Array.from({ length: 13 }, (_, idx) => {
-  const startHour = 8 + idx;
-  const endHour = startHour + 1;
-  const pad = (n) => String(n).padStart(2, '0');
-  return {
-    num: idx + 1,
-    start: `${pad(startHour)}:00`,
-    end: `${pad(endHour)}:00`,
-    range: `${pad(startHour)}:00-${pad(endHour)}:00`,
-  };
-});
-
-const HOUR_HEIGHT = 44;
-
-const ALL_SLOT_OPTIONS = DAYS.flatMap((d) =>
-  PERIODS.map((p) => ({
-    id: `${d.key}_${p.num}`,
-    label: `${d.fullLabel} ${p.range}`,
-  }))
-);
-
-const COURSE_BLOCK_STYLES = [
-  'border-indigo-200 bg-indigo-50 text-indigo-950',
-  'border-emerald-200 bg-emerald-50 text-emerald-950',
-  'border-amber-200 bg-amber-50 text-amber-950',
-  'border-sky-200 bg-sky-50 text-sky-950',
-  'border-rose-200 bg-rose-50 text-rose-950',
-];
-
-function formatSlots(slots = []) {
-  return slots
-    .map((id) => ALL_SLOT_OPTIONS.find((t) => t.id === id)?.label || id)
-    .join('、');
-}
-
-function buildBlocksByDay(myCourses) {
-  const grouped = { MON: [], TUE: [], WED: [], THU: [], FRI: [] };
-  const validDays = new Set(DAYS.map((d) => d.key));
-
-  myCourses.forEach((course, idx) => {
-    const colorClass = COURSE_BLOCK_STYLES[idx % COURSE_BLOCK_STYLES.length];
-    const byDay = {};
-
-    (course.time_slots || []).forEach((slotId) => {
-      const match = /^(MON|TUE|WED|THU|FRI)_(\d+)$/.exec(slotId);
-      if (!match) return;
-      const [, day, rawPeriod] = match;
-      const period = Number(rawPeriod);
-      if (!validDays.has(day) || !Number.isInteger(period) || period < 1 || period > PERIODS.length) {
-        return;
-      }
-      if (!byDay[day]) byDay[day] = [];
-      byDay[day].push(period);
-    });
-
-    Object.entries(byDay).forEach(([day, periodList]) => {
-      const sorted = [...new Set(periodList)].sort((a, b) => a - b);
-      let i = 0;
-      while (i < sorted.length) {
-        const start = sorted[i];
-        let span = 1;
-        while (i + span < sorted.length && sorted[i + span] === start + span) {
-          span += 1;
-        }
-        grouped[day].push({
-          key: `${course.course_id}_${day}_${start}`,
-          course,
-          start,
-          span,
-          topPx: (start - 1) * HOUR_HEIGHT,
-          heightPx: span * HOUR_HEIGHT - 2,
-          colorClass,
-        });
-        i += span;
-      }
-    });
+function formatPostTime(val) {
+  if (!val) return '';
+  if (!String(val).includes('T')) return val;
+  return new Date(val).toLocaleString('zh-TW', {
+    month: 'numeric',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
   });
-
-  return grouped;
 }
 
-export default function CoursePage({
+function loadJson(key, fallback) {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? JSON.parse(raw) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function saveJson(key, val) {
+  try {
+    localStorage.setItem(key, JSON.stringify(val));
+  } catch {
+    // 忽略儲存限制
+  }
+}
+
+export default function ThreadPage({
   currentUser,
-  onOpenThread,
-  onGoToMatches,
+  selectedCourseId,
+  selectedCourseMeta,
+  onSelectCourse,
 }) {
   const { db } = useAuth();
-  const [courses, setCourses] = useState([]);
-  const [myCourseIds, setMyCourseIds] = useState([]);
-  const [matchedPeerIds, setMatchedPeerIds] = useState([]);
+  const [myCourses, setMyCourses] = useState([]);
+  const [courseSummaryMap, setCourseSummaryMap] = useState({});
+  const [posts, setPosts] = useState([]);
+  const [sentInvites, setSentInvites] = useState([]);
+  const [localSentInvites, setLocalSentInvites] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
-  const [showAddDrawer, setShowAddDrawer] = useState(false);
-  const [query, setQuery] = useState('');
-  const [debouncedQuery, setDebouncedQuery] = useState('');
-  const [showCreate, setShowCreate] = useState(false);
-  const [createDayFilter, setCreateDayFilter] = useState('MON');
-  const [feedback, setFeedback] = useState(null);
+  const [title, setTitle] = useState('');
+  const [content, setContent] = useState('');
+  const [revealedItems, setRevealedItems] = useState({});
+  const [toast, setToast] = useState(null);
+  const [submittedCrisisAlert, setSubmittedCrisisAlert] = useState(null);
 
-  const [selectedCourse, setSelectedCourse] = useState(null);
-  const [membersExpanded, setMembersExpanded] = useState(false);
-  const [courseMembers, setCourseMembers] = useState([]);
-  const [membersLoading, setMembersLoading] = useState(false);
-  const [selectedPeer, setSelectedPeer] = useState(null);
-  const [likeSubmitting, setLikeSubmitting] = useState(false);
-  const [matchNotice, setMatchNotice] = useState(null);
-  const dragStartYRef = useRef(null);
+  const [commentsByPost, setCommentsByPost] = useState({});
+  const [commentDraftByPost, setCommentDraftByPost] = useState({});
 
-  const [form, setForm] = useState({
-    course_code: '',
-    course_name: '',
-    professor: '',
-    time_slots: [],
-  });
+  // 記錄已送出的雙盲認識對象 key（token_id 或 display_uuid）
+  const [appliedSpeakerKeys, setAppliedSpeakerKeys] = useState(() =>
+    loadJson(DB_INVITES_STORAGE_KEY, [])
+  );
+  const [inviteSpeaker, setInviteSpeaker] = useState(null);
 
-  // 同步讀取課表與全域已配對好友 ID（確保新課堂內也能自動辨識已認識的成員）
-  const fetchCoursesAndMatches = useCallback(async () => {
+  const liveCrisisAlert = detectCrisisAlert(`${title} ${content}`);
+  const activeCrisisAlert = liveCrisisAlert || submittedCrisisAlert;
+
+  const activeCourse = useMemo(() => {
+    if (!selectedCourseId && !selectedCourseMeta) return null;
+
+    const byId = myCourses.find((c) => c.course_id === selectedCourseId);
+    if (byId) return byId;
+
+    if (selectedCourseMeta?.course_code) {
+      const byCode = myCourses.find(
+        (c) => c.course_code === selectedCourseMeta.course_code
+      );
+      if (byCode) return byCode;
+    }
+
+    const metaName = selectedCourseMeta?.course_name || selectedCourseMeta?.name;
+    if (metaName) {
+      const byName = myCourses.find((c) => c.course_name === metaName);
+      if (byName) return byName;
+    }
+
+    if (selectedCourseMeta) {
+      return {
+        course_id: selectedCourseMeta.course_id || selectedCourseMeta.id || selectedCourseId,
+        course_code: selectedCourseMeta.course_code || '',
+        course_name: selectedCourseMeta.course_name || selectedCourseMeta.name || '課堂討論串',
+        professor: selectedCourseMeta.professor || selectedCourseMeta.instructor || '',
+      };
+    }
+
+    return null;
+  }, [myCourses, selectedCourseId, selectedCourseMeta]);
+
+  const resolvedCourseId = activeCourse?.course_id || null;
+
+  const fetchMeta = useCallback(async () => {
     try {
-      setLoadError('');
-      const [courseRes, matchRes] = await Promise.all([
+      const [{ courses, myCourseIds }, invites] = await Promise.all([
         track1Repo.getCoursesAndMine(currentUser.user_id),
-        track2Repo
-          .getMatchCenterData(currentUser.user_id)
-          .catch(() => ({ unlockedMatches: [] })),
+        track1Repo.getSentDoubleBlindInvites(currentUser.user_id).catch(() => []),
       ]);
+      const enrolled = (courses || []).filter((c) => (myCourseIds || []).includes(c.course_id));
+      setMyCourses(enrolled);
+      setSentInvites(invites || []);
 
-      setCourses(courseRes.courses || []);
-      setMyCourseIds(courseRes.myCourseIds || []);
-
-      const unlockedIds = (matchRes?.unlockedMatches || [])
-        .map((m) => m?.peer?.user_id)
-        .filter(Boolean)
-        .map(String);
-      syncMatchedPeerIds(unlockedIds);
-      setMatchedPeerIds(unlockedIds);
+      const summaryEntries = await Promise.all(
+        enrolled.map(async (c) => {
+          try {
+            const list = await track1Repo.getCoursePosts(currentUser.user_id, c.course_id);
+            return [
+              c.course_id,
+              {
+                count: list.length,
+                latestTitle: list[0]?.title || '尚無討論，搶先匿名發問！',
+              },
+            ];
+          } catch {
+            return [c.course_id, { count: 0, latestTitle: '點擊進入討論串' }];
+          }
+        })
+      );
+      setCourseSummaryMap(Object.fromEntries(summaryEntries));
     } catch (err) {
-      setLoadError(err.message || '載入課程資料失敗，請稍後再試。');
+      setToast({ type: 'err', text: err.message || '載入課程資料失敗' });
     } finally {
       setLoading(false);
     }
   }, [currentUser.user_id]);
 
-  useEffect(() => {
-    fetchCoursesAndMatches();
-  }, [fetchCoursesAndMatches, db]);
-
-  const fetchSelectedMembers = useCallback(async () => {
-    if (!selectedCourse) {
-      setCourseMembers([]);
+  const fetchPosts = useCallback(async () => {
+    if (!resolvedCourseId) {
+      setPosts([]);
+      setCommentsByPost({});
       return;
     }
-    setMembersLoading(true);
     try {
-      const [list, matchRes] = await Promise.all([
-        track1Repo.getSameCourseClassmates(
-          currentUser.user_id,
-          selectedCourse.course_id
-        ),
-        track2Repo
-          .getMatchCenterData(currentUser.user_id)
-          .catch(() => ({ unlockedMatches: [] })),
-      ]);
+      const data = await track1Repo.getCoursePosts(currentUser.user_id, resolvedCourseId);
+      const safePosts = data || [];
+      setPosts(safePosts);
 
-      const unlockedIds = (matchRes?.unlockedMatches || [])
-        .map((m) => m?.peer?.user_id)
-        .filter(Boolean)
-        .map(String);
-      syncMatchedPeerIds(unlockedIds);
-      setMatchedPeerIds(unlockedIds);
-
-      setCourseMembers(list || []);
-      setSelectedPeer((prev) =>
-        prev ? (list || []).find((item) => item.user_id === prev.user_id) || prev : null
+      // 單獨捕捉留言載入錯誤，避免尚未建好 post_comments 資料表時把貼文清空
+      const commentEntries = await Promise.all(
+        safePosts.map(async (post) => {
+          try {
+            const list = await track1Repo.getPostComments(currentUser.user_id, post.post_id);
+            return [post.post_id, Array.isArray(list) ? list : []];
+          } catch {
+            return [post.post_id, []];
+          }
+        })
       );
-    } catch {
-      setCourseMembers([]);
-    } finally {
-      setMembersLoading(false);
+      setCommentsByPost(Object.fromEntries(commentEntries));
+    } catch (err) {
+      setPosts([]);
+      setCommentsByPost({});
+      setToast({ type: 'err', text: err.message || '載入討論串失敗，請稍後重試。' });
     }
-  }, [currentUser.user_id, selectedCourse]);
+  }, [currentUser.user_id, resolvedCourseId]);
 
   useEffect(() => {
-    fetchSelectedMembers();
-  }, [fetchSelectedMembers, db]);
+    fetchMeta();
+  }, [fetchMeta, db]);
 
   useEffect(() => {
-    if (!selectedCourse) return undefined;
-    const handleKeyDown = (event) => {
-      if (event.key === 'Escape' && !selectedPeer) {
-        setSelectedCourse(null);
-        setMembersExpanded(false);
-        setMatchNotice(null);
-      }
-    };
-    document.addEventListener('keydown', handleKeyDown);
-    return () => document.removeEventListener('keydown', handleKeyDown);
-  }, [selectedCourse, selectedPeer]);
+    fetchPosts();
+  }, [fetchPosts, db]);
 
-  useEffect(() => {
-    const timer = setTimeout(() => setDebouncedQuery(query.trim()), 300);
-    return () => clearTimeout(timer);
-  }, [query]);
-
-  const myCourses = useMemo(
-    () => courses.filter((c) => myCourseIds.includes(c.course_id)),
-    [courses, myCourseIds]
+  // 判斷某位匿名發言人是否處於「已申請」或「已認識」
+  const getSpeakerInviteStatus = useCallback(
+    ({ token_id, display_uuid }) => {
+      const keys = [token_id, display_uuid].filter(Boolean).map(String);
+      const matchedInvite = sentInvites.find(
+        (inv) =>
+          (inv.token_id && String(inv.token_id) === String(token_id)) ||
+          (inv.display_uuid && String(inv.display_uuid) === String(display_uuid))
+      );
+      if (matchedInvite?.status === 'matched') return 'matched';
+      if (matchedInvite) return 'pending';
+      if (keys.some((k) => appliedSpeakerKeys.map(String).includes(k))) return 'pending';
+      return 'none';
+    },
+    [sentInvites, appliedSpeakerKeys]
   );
 
-  const blocksByDay = useMemo(() => buildBlocksByDay(myCourses), [myCourses]);
-
-  const searchResults = courses.filter((c) => {
-    if (!debouncedQuery) return true;
-    const q = debouncedQuery.toLowerCase();
-    return (
-      String(c.course_name || '').toLowerCase().includes(q) ||
-      String(c.course_code || '').toLowerCase().includes(q) ||
-      String(c.professor || '').toLowerCase().includes(q)
-    );
-  });
-
-  const duplicateHint =
-    form.course_code.trim().length >= 4
-      ? courses.find((c) => String(c.course_code || '').includes(form.course_code.trim()))
-      : null;
-
-  const handleOpenCourseSheet = (course) => {
-    setSelectedCourse(course);
-    setMembersExpanded(false);
-    setSelectedPeer(null);
-    setMatchNotice(null);
-  };
-
-  const handleCloseCourseSheet = () => {
-    setSelectedCourse(null);
-    setMembersExpanded(false);
-    setSelectedPeer(null);
-    setMatchNotice(null);
-  };
-
-  const handleEnroll = async (courseId) => {
+  const handlePost = async (e) => {
+    e.preventDefault();
+    if (!title.trim() || !content.trim() || !resolvedCourseId) return;
+    const crisis = detectCrisisAlert(`${title} ${content}`);
     setSubmitting(true);
-    try {
-      const res = await track1Repo.enrollCourse(currentUser.user_id, courseId);
-      setFeedback(
-        res.ok
-          ? { type: 'success', text: '已成功加入課表並自動填入對應時段格！' }
-          : { type: 'error', text: res.error || '加入課程失敗，請稍後再試。' }
-      );
-      if (res.ok) await fetchCoursesAndMatches();
-    } catch (err) {
-      setFeedback({ type: 'error', text: err.message || '加入課程失敗，請稍後再試。' });
-    } finally {
-      setSubmitting(false);
+    const res = await track1Repo.createAnonymousPost(
+      currentUser.user_id,
+      resolvedCourseId,
+      title,
+      content
+    );
+    setSubmitting(false);
+    if (res.ok) {
+      setTitle('');
+      setContent('');
+      setSubmittedCrisisAlert(crisis);
+      setToast({
+        type: 'ok',
+        text: res.filtered
+          ? '已發布匿名問題！系統偵測到不雅敏感字並已自動遮蔽為 ***。'
+          : '已使用全新單串動態匿名代號發布問題。',
+      });
+      fetchPosts();
+      fetchMeta();
+    } else {
+      setToast({ type: 'err', text: res.error || '發布失敗' });
     }
   };
 
-  const toggleSlot = (slotId) => {
-    setForm((prev) => ({
-      ...prev,
-      time_slots: prev.time_slots.includes(slotId)
-        ? prev.time_slots.filter((s) => s !== slotId)
-        : [...prev.time_slots, slotId],
-    }));
-  };
+  const handleAddComment = async (postId) => {
+    const raw = (commentDraftByPost[postId] || '').trim();
+    if (!raw) return;
 
-  const handleCreate = async (e) => {
-    e.preventDefault();
-    setSubmitting(true);
     try {
-      const res = await track1Repo.createAndEnrollCourse(currentUser.user_id, form);
-      if (res.ok) {
-        setFeedback({
-          type: 'success',
-          text: `已隨需建立「${res.course?.course_name || form.course_name}」並填入課表！`,
+      const res = await track1Repo.createAnonymousComment(
+        currentUser.user_id,
+        postId,
+        raw
+      );
+      if (!res?.ok) {
+        setToast({ type: 'err', text: res?.error || '留言失敗，請稍後重試。' });
+        return;
+      }
+
+      setCommentDraftByPost((prev) => ({ ...prev, [postId]: '' }));
+      await fetchPosts();
+      if (res.filtered) {
+        setToast({
+          type: 'ok',
+          text: '留言已送出，系統偵測到敏感字詞並已自動遮蔽為 ***。',
         });
-        setForm({ course_code: '', course_name: '', professor: '', time_slots: [] });
-        setShowCreate(false);
-        await fetchCoursesAndMatches();
-      } else {
-        setFeedback({ type: 'error', text: res.error || '建立課程失敗，請稍後再試。' });
       }
     } catch (err) {
-      setFeedback({ type: 'error', text: err.message || '建立課程失敗，請稍後再試。' });
-    } finally {
-      setSubmitting(false);
+      setToast({ type: 'err', text: err.message || '留言失敗，請稍後重試。' });
     }
   };
 
-  const getPeerStatus = (peer) => {
-    if (!peer) return 'none';
-    const peerIdStr = String(peer.user_id || peer.id || '');
-    return resolveRelationStatus(peer, {
-      isMatched: matchedPeerIds.includes(peerIdStr),
+  const handleReactComment = async (commentId, action) => {
+    try {
+      const res = await track1Repo.reactToComment(commentId, action);
+      if (!res?.ok) {
+        setToast({ type: 'err', text: res?.error || '留言操作失敗，請稍後重試。' });
+        return;
+      }
+      await fetchPosts();
+    } catch (err) {
+      setToast({ type: 'err', text: err.message || '留言操作失敗，請稍後重試。' });
+    }
+  };
+
+  const handleSpeakerAvatarClick = ({ display_uuid, token_id, isMine, roleLabel }) => {
+    if (isMine) return;
+    setInviteSpeaker({
+      display_uuid: display_uuid || '匿名同學',
+      token_id: token_id || null,
+      roleLabel: roleLabel || '匿名發言人',
     });
   };
 
-  const handleLikePeer = async (targetUserId, peerObj) => {
-    const peer = peerObj || selectedPeer;
-    setLikeSubmitting(true);
+  const recordAppliedSpeaker = (speaker) => {
+    const newKeys = [speaker.token_id, speaker.display_uuid].filter(Boolean).map(String);
+    setAppliedSpeakerKeys((prev) => {
+      const merged = Array.from(new Set([...prev.map(String), ...newKeys]));
+      saveJson(DB_INVITES_STORAGE_KEY, merged);
+      return merged;
+    });
+  };
+
+  // 確認送出雙盲認識（在對方接受之前顯示「已申請」）
+  const handleConfirmDoubleBlindInvite = async () => {
+    if (!inviteSpeaker) return;
+    setSubmitting(true);
+
     try {
-      const res = await track1Repo.sendCardLike(currentUser.user_id, targetUserId);
-      if (!res?.ok) return res;
-
-      const isMutualMatch = Boolean(
-        res.matched === true ||
-          res.status === 'matched' ||
-          res.match?.status === 'matched'
-      );
-
-      const idStr = String(targetUserId);
-      if (isMutualMatch) {
-        syncMatchedPeerIds([idStr]);
-        setMatchedPeerIds((prev) => (prev.includes(idStr) ? prev : [...prev, idStr]));
-        setMatchNotice({
-          peerId: idStr,
-          peerName: peer?.nickname || peer?.name || '同學',
-          text: '你們現在可以開始聊天了',
-          matchId: res.match_id || res.match?.match_id || peer?.match_id || peer?.user_id,
+      if (inviteSpeaker.token_id) {
+        const res = await track1Repo.sendDoubleBlindInvite(
+          currentUser.user_id,
+          inviteSpeaker.token_id
+        );
+        if (!res.ok) {
+          setToast({ type: 'err', text: res.error || '送出邀請失敗' });
+          setInviteSpeaker(null);
+          return;
+        }
+        setToast({
+          type: 'ok',
+          text: res.message || '已送出雙盲認識申請',
         });
+        recordAppliedSpeaker(inviteSpeaker);
+        await fetchMeta();
       } else {
-        setMatchNotice(null);
+        recordAppliedSpeaker(inviteSpeaker);
+        setLocalSentInvites((prev) => [
+          {
+            match_id: `local_inv_${Date.now()}`,
+            display_label: `${inviteSpeaker.display_uuid}（${inviteSpeaker.roleLabel}）`,
+            status: 'pending',
+          },
+          ...prev,
+        ]);
       }
-
-      await fetchSelectedMembers();
-      return res;
+    } catch (err) {
+      setToast({ type: 'err', text: err.message || '送出邀請失敗' });
     } finally {
-      setLikeSubmitting(false);
+      setSubmitting(false);
     }
-  };
-
-  const handleSwipeStart = (clientY) => {
-    dragStartYRef.current = clientY;
-  };
-
-  const handleSwipeEnd = (clientY) => {
-    if (dragStartYRef.current == null) return;
-    const deltaY = dragStartYRef.current - clientY;
-    if (deltaY > 30) {
-      setMembersExpanded(true);
-    } else if (deltaY < -35) {
-      setMembersExpanded(false);
-    }
-    dragStartYRef.current = null;
   };
 
   if (loading) {
     return (
       <div className="bg-white border border-stone-200 rounded-2xl p-8 text-center text-sm text-slate-400">
-        載入 115-1 課表資料中...
+        載入匿名課程討論區中...
       </div>
     );
   }
 
+  if (!activeCourse && myCourses.length === 0) {
+    return (
+      <div className="bg-white border border-stone-200 rounded-2xl p-8 text-center text-sm text-slate-500">
+        請先至「我的課表」加入課程，即可進入同堂課匿名討論串。
+      </div>
+    );
+  }
+
+  if (!activeCourse) {
+    return (
+      <div className="space-y-4">
+        <div>
+          <h2 className="text-base font-semibold text-slate-900">匿名課程討論區</h2>
+          <p className="text-xs text-slate-500 mt-0.5">
+            依課堂彙整 · 點擊匿名發言人頭像即可發起雙盲認識
+          </p>
+        </div>
+
+        <div className="grid sm:grid-cols-2 gap-3">
+          {myCourses.map((c) => {
+            const summary = courseSummaryMap[c.course_id] || {
+              count: 0,
+              latestTitle: '尚無討論，搶先匿名發問！',
+            };
+            return (
+              <button
+                type="button"
+                key={c.course_id}
+                onClick={() => {
+                  setToast(null);
+                  setSubmittedCrisisAlert(null);
+                  onSelectCourse(c.course_id);
+                }}
+                className="bg-white border border-stone-200 rounded-2xl p-4 text-left hover:border-slate-400 hover:shadow-sm transition flex flex-col justify-between gap-3"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <div className="text-[11px] font-mono text-slate-400">{c.course_code}</div>
+                    <h3 className="text-sm sm:text-base font-semibold text-slate-900 mt-0.5">
+                      {c.course_name}
+                    </h3>
+                    <div className="text-xs text-slate-500 mt-0.5">{c.professor}</div>
+                  </div>
+                  <span className="px-2.5 py-1 text-xs font-medium bg-stone-100 text-slate-700 rounded-full flex items-center gap-1 shrink-0">
+                    <MessageSquare className="w-3 h-3" /> {summary.count} 則
+                  </span>
+                </div>
+
+                <div className="pt-2.5 border-t border-stone-100 flex items-center justify-between gap-2 text-xs text-slate-500">
+                  <span className="truncate">最新：{summary.latestTitle}</span>
+                  <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    );
+  }
+
+  const allSentInvites = [...localSentInvites, ...sentInvites];
+  const modalInviteStatus = inviteSpeaker
+    ? getSpeakerInviteStatus(inviteSpeaker)
+    : 'none';
+
   return (
-    <div className="space-y-2.5 pb-4">
-      {loadError && (
-        <div className="p-3 rounded-xl text-xs bg-rose-50 border border-rose-200 text-rose-800 flex items-center justify-between">
-          <span>{loadError}</span>
-          <button type="button" onClick={fetchCoursesAndMatches} className="underline">
-            重試
-          </button>
+    <div className="space-y-4">
+      <div className="flex items-center gap-2.5">
+        <button
+          type="button"
+          onClick={() => {
+            setToast(null);
+            setSubmittedCrisisAlert(null);
+            onSelectCourse(null);
+          }}
+          className="px-3 py-1.5 text-xs bg-white border border-stone-300 rounded-lg text-slate-700 hover:bg-stone-100 flex items-center gap-1 shrink-0"
+        >
+          <ArrowLeft className="w-3.5 h-3.5" /> 返回課堂
+        </button>
+        <div className="min-w-0">
+          <h2 className="text-sm font-semibold text-slate-900 truncate">{activeCourse.course_name}</h2>
+          <p className="text-[11px] text-slate-400">{activeCourse.professor}</p>
         </div>
-      )}
+      </div>
 
-      <header className="rounded-2xl border border-slate-200 bg-white px-3.5 py-3">
-        <div className="flex items-center justify-between gap-2">
-          <div>
-            <h1 className="text-base font-bold text-slate-900">課伴週課表</h1>
-            <p className="text-[11px] text-slate-500">
-              115-1 整週總覽（{myCourses.length} 門）· 點選課程開啟資訊卡
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={() => {
-              setShowAddDrawer((v) => !v);
-              setFeedback(null);
-            }}
-            className="rounded-full bg-slate-900 px-3.5 py-1.5 text-xs font-semibold text-white active:scale-95 transition shrink-0"
-          >
-            {showAddDrawer ? '完成' : '+ 加課'}
-          </button>
-        </div>
-      </header>
-
-      {feedback && (
+      {toast && (
         <div
-          className={`p-3 rounded-xl text-xs flex items-start gap-2 border ${
-            feedback.type === 'error'
+          className={`p-3 rounded-xl text-xs border ${
+            toast.type === 'err'
               ? 'bg-rose-50 border-rose-200 text-rose-800'
               : 'bg-emerald-50 border-emerald-200 text-emerald-800'
           }`}
         >
-          {feedback.type === 'error' ? (
-            <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0" />
-          ) : (
-            <Check className="w-4 h-4 mt-0.5 shrink-0" />
-          )}
-          <span>{feedback.text}</span>
+          {toast.text}
         </div>
       )}
 
-      {showAddDrawer && (
-        <section className="rounded-2xl border border-indigo-200 bg-indigo-50/60 p-3.5 space-y-3">
-          <div className="flex items-center justify-between gap-2">
-            <div>
-              <h2 className="text-xs font-bold text-indigo-950">智慧搜尋與隨需加課</h2>
-              <p className="text-[11px] text-indigo-700/80">
-                300ms 防抖搜尋與衝堂互斥防呆（08:00–21:00）
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => setShowCreate((v) => !v)}
-              className="px-2.5 py-1 text-[11px] font-semibold bg-white border border-indigo-200 text-indigo-700 rounded-lg hover:bg-indigo-50 flex items-center gap-1 shrink-0"
-            >
-              <Plus className="w-3.5 h-3.5" /> {showCreate ? '收起表單' : '隨需建課'}
-            </button>
-          </div>
-
-          <div className="relative">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
-            <input
-              type="text"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="輸入課程名稱、課碼或教授姓氏..."
-              className="w-full pl-9 pr-3 py-2 text-xs bg-white border border-indigo-200 rounded-xl focus:outline-none focus:border-indigo-600"
-            />
-          </div>
-
-          {showCreate && (
-            <form
-              onSubmit={handleCreate}
-              className="p-3 bg-white border border-indigo-200/80 rounded-xl space-y-2.5"
-            >
-              <div className="text-xs font-semibold text-slate-800">
-                隨需建立新課程（勾選節次自動填入課表）
-              </div>
-              <div className="grid grid-cols-1 gap-2">
-                <input
-                  placeholder="課程代碼（如 306099001）"
-                  value={form.course_code}
-                  onChange={(e) => setForm({ ...form, course_code: e.target.value })}
-                  className="px-3 py-1.5 text-xs bg-slate-50 border border-stone-300 rounded-lg"
-                />
-                <div className="grid grid-cols-2 gap-2">
-                  <input
-                    placeholder="課程名稱"
-                    value={form.course_name}
-                    onChange={(e) => setForm({ ...form, course_name: e.target.value })}
-                    className="px-3 py-1.5 text-xs bg-slate-50 border border-stone-300 rounded-lg"
-                  />
-                  <input
-                    placeholder="授課教師"
-                    value={form.professor}
-                    onChange={(e) => setForm({ ...form, professor: e.target.value })}
-                    className="px-3 py-1.5 text-xs bg-slate-50 border border-stone-300 rounded-lg"
-                  />
-                </div>
-              </div>
-
-              {duplicateHint && (
-                <div className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg p-2">
-                  系統已有相似課程：「{duplicateHint.course_name}（{duplicateHint.course_code}）」，建議直接加入。
-                </div>
-              )}
-
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between flex-wrap gap-1">
-                  <span className="text-[11px] text-slate-500">選擇星期與時段：</span>
-                  <div className="flex gap-1">
-                    {DAYS.map((d) => (
-                      <button
-                        type="button"
-                        key={d.key}
-                        onClick={() => setCreateDayFilter(d.key)}
-                        className={`px-2 py-0.5 text-[11px] rounded-md border ${
-                          createDayFilter === d.key
-                            ? 'bg-slate-900 text-white border-slate-900'
-                            : 'bg-white text-slate-600 border-stone-300'
-                        }`}
-                      >
-                        {d.fullLabel}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-                <div className="grid grid-cols-3 gap-1.5">
-                  {PERIODS.map((p) => {
-                    const slotId = `${createDayFilter}_${p.num}`;
-                    const selected = form.time_slots.includes(slotId);
-                    return (
-                      <button
-                        type="button"
-                        key={slotId}
-                        onClick={() => toggleSlot(slotId)}
-                        className={`px-1.5 py-1 text-[10px] font-mono rounded-md border transition text-center ${
-                          selected
-                            ? 'bg-slate-900 text-white border-slate-900'
-                            : 'bg-white text-slate-600 border-stone-300 hover:bg-stone-100'
-                        }`}
-                      >
-                        {p.range}
-                      </button>
-                    );
-                  })}
-                </div>
-                {form.time_slots.length > 0 && (
-                  <div className="text-[11px] text-slate-500">
-                    已選（{form.time_slots.length}hr）：{formatSlots(form.time_slots)}
-                  </div>
-                )}
-              </div>
-
-              <button
-                type="submit"
-                disabled={submitting}
-                className="w-full py-2 text-xs font-semibold bg-slate-900 text-white rounded-xl hover:bg-slate-800 disabled:opacity-50"
-              >
-                {submitting ? '檢查衝堂中...' : '建立課程並加入課表'}
-              </button>
-            </form>
-          )}
-
-          {searchResults.length === 0 ? (
-            <div className="p-4 text-center text-xs text-slate-500 bg-white border border-dashed border-indigo-200 rounded-xl">
-              查無符合「{debouncedQuery}」的課程，請點選右上角「隨需建課」。
-            </div>
-          ) : (
-            <div className="max-h-56 overflow-y-auto space-y-2 pr-0.5">
-              {searchResults.map((c) => {
-                const enrolled = myCourseIds.includes(c.course_id);
-                return (
-                  <div
-                    key={c.course_id}
-                    className="p-2.5 bg-white border border-indigo-100 rounded-xl flex items-center justify-between gap-2"
-                  >
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-1.5 flex-wrap">
-                        <span className="font-semibold text-xs text-slate-900">
-                          {c.course_name}
-                        </span>
-                        <span className="text-[10px] font-mono text-slate-400">
-                          {c.course_code}
-                        </span>
-                      </div>
-                      <div className="text-[11px] text-slate-500 mt-0.5 truncate">
-                        {c.professor} · {formatSlots(c.time_slots)}
-                      </div>
-                    </div>
-                    {enrolled ? (
-                      <button
-                        type="button"
-                        onClick={() => handleOpenCourseSheet(c)}
-                        className="text-[11px] font-medium text-slate-700 px-2.5 py-1.5 bg-stone-100 hover:bg-stone-200 rounded-lg shrink-0"
-                      >
-                        資訊卡
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        disabled={submitting}
-                        onClick={() => handleEnroll(c.course_id)}
-                        className="px-2.5 py-1.5 text-[11px] font-semibold bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 disabled:opacity-50 shrink-0"
-                      >
-                        加入
-                      </button>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </section>
-      )}
-
-      {/* 整週課表總覽 */}
-      <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
-        <div className="grid grid-cols-[42px_repeat(5,minmax(0,1fr))] border-b border-slate-200 bg-slate-50 text-center text-[11px] font-semibold text-slate-600">
-          <div className="py-2 text-[10px] text-slate-400">時間</div>
-          {DAYS.map((d) => (
-            <div key={d.key} className="border-l border-slate-200 py-2">
-              {d.fullLabel}
-            </div>
-          ))}
+      <form
+        onSubmit={handlePost}
+        className="bg-white border border-stone-200 rounded-2xl p-4 space-y-2.5"
+      >
+        <div className="flex items-center justify-between flex-wrap gap-1">
+          <h3 className="text-sm font-semibold text-slate-900">匿名發問</h3>
+          <span className="text-[11px] text-slate-400">獨立 UUID · 敏感字過濾＋危機關懷檢測</span>
         </div>
+        <input
+          value={title}
+          onChange={(e) => {
+            setTitle(e.target.value);
+            if (submittedCrisisAlert) setSubmittedCrisisAlert(null);
+          }}
+          placeholder="問題標題（例如：期中考試範圍包含第四章嗎？）"
+          className="w-full px-3 py-2 text-xs sm:text-sm border border-stone-300 rounded-lg focus:outline-none focus:border-slate-700"
+        />
+        <textarea
+          rows={2}
+          value={content}
+          onChange={(e) => {
+            setContent(e.target.value);
+            if (submittedCrisisAlert) setSubmittedCrisisAlert(null);
+          }}
+          placeholder="輸入問題內容...（下方可讓所有同學留言回覆）"
+          className="w-full px-3 py-2 text-xs sm:text-sm border border-stone-300 rounded-lg focus:outline-none focus:border-slate-700"
+        />
 
-        <div
-          className="grid grid-cols-[42px_repeat(5,minmax(0,1fr))]"
-          style={{ height: `${PERIODS.length * HOUR_HEIGHT}px` }}
-        >
-          <div className="relative bg-slate-50/60">
-            {PERIODS.map((p, idx) => (
-              <div
-                key={p.num}
-                style={{ top: `${idx * HOUR_HEIGHT}px`, height: `${HOUR_HEIGHT}px` }}
-                className="absolute inset-x-0 flex items-start justify-center border-b border-slate-100 pt-1 font-mono text-[10px] text-slate-400"
-              >
-                {p.start}
-              </div>
-            ))}
-          </div>
+        <SafetyAlertBanner alert={activeCrisisAlert} />
 
-          {DAYS.map((d) => (
-            <div key={d.key} className="relative border-l border-slate-200">
-              {PERIODS.map((p, idx) => (
-                <div
-                  key={p.num}
-                  style={{ top: `${idx * HOUR_HEIGHT}px`, height: `${HOUR_HEIGHT}px` }}
-                  className="absolute inset-x-0 border-b border-slate-100"
-                />
-              ))}
-
-              {(blocksByDay[d.key] || []).map((block) => (
-                <button
-                  key={block.key}
-                  type="button"
-                  onClick={() => handleOpenCourseSheet(block.course)}
-                  style={{
-                    top: `${block.topPx + 1}px`,
-                    height: `${block.heightPx}px`,
-                  }}
-                  className={`absolute inset-x-0.5 z-10 flex flex-col justify-between overflow-hidden rounded-lg border p-1 text-left shadow-xs transition active:scale-[0.97] ${block.colorClass}`}
-                >
-                  <div className="line-clamp-3 text-[10px] font-bold leading-tight break-words">
-                    {block.course.course_name}
-                  </div>
-                  {block.course.professor && (
-                    <div className="truncate text-[9px] opacity-75">
-                      {block.course.professor}
-                    </div>
-                  )}
-                </button>
-              ))}
-            </div>
-          ))}
-        </div>
-      </section>
-
-      {/* 課堂資訊卡 */}
-      {selectedCourse && (
-        <div
-          role="presentation"
-          className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/45"
-          onClick={handleCloseCourseSheet}
-        >
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="course-info-title"
-            onClick={(e) => e.stopPropagation()}
-            onTouchStart={(e) => handleSwipeStart(e.touches[0].clientY)}
-            onTouchEnd={(e) => handleSwipeEnd(e.changedTouches[0].clientY)}
-            onPointerDown={(e) => handleSwipeStart(e.clientY)}
-            onPointerUp={(e) => handleSwipeEnd(e.clientY)}
-            className={`flex w-full max-w-md flex-col rounded-t-3xl bg-white shadow-2xl transition-all duration-300 ${
-              membersExpanded ? 'max-h-[88vh]' : 'max-h-[62vh]'
-            }`}
+        <div className="flex justify-end">
+          <button
+            type="submit"
+            disabled={submitting}
+            className="px-4 py-2 text-xs bg-slate-800 text-white rounded-lg hover:bg-slate-700 disabled:opacity-50 transition"
           >
-            <div className="px-4 pt-3 pb-3 border-b border-slate-100">
-              <div className="mx-auto mb-2.5 h-1.5 w-10 rounded-full bg-slate-300" />
-              <div className="flex items-start justify-between gap-2">
-                <div>
-                  <div className="flex items-center gap-1.5">
-                    <span className="rounded-md bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold text-indigo-700">
-                      課堂資訊卡
-                    </span>
-                    {selectedCourse.course_code && (
-                      <span className="font-mono text-[11px] text-slate-400">
-                        #{selectedCourse.course_code}
-                      </span>
-                    )}
-                  </div>
-                  <h3 id="course-info-title" className="mt-1.5 text-lg font-bold text-slate-900">
-                    {selectedCourse.course_name}
-                  </h3>
-                </div>
-                <button
-                  type="button"
-                  onClick={handleCloseCourseSheet}
-                  className="rounded-full bg-slate-100 p-1.5 text-slate-500 hover:text-slate-800"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-            </div>
+            {submitting ? '發布中...' : '匿名發布問題'}
+          </button>
+        </div>
+      </form>
 
-            <div className="flex-1 overflow-y-auto px-4 py-3 space-y-3">
-              <div className="space-y-2 rounded-2xl border border-slate-200 bg-slate-50 p-3.5 text-xs text-slate-700">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-slate-400 shrink-0">授課教師</span>
-                  <span className="font-medium text-slate-900 text-right">
-                    {selectedCourse.professor || '未填寫'}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-slate-400 shrink-0">上課時間</span>
-                  <span className="font-medium text-slate-900 text-right">
-                    {formatSlots(selectedCourse.time_slots) || '未填寫'}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-slate-400 shrink-0">課程代碼</span>
-                  <span className="font-mono font-medium text-slate-900">
-                    {selectedCourse.course_code || '未提供'}
-                  </span>
-                </div>
-              </div>
+      {posts.length === 0 ? (
+        <div className="bg-white border border-stone-200 rounded-2xl p-8 text-center text-xs text-slate-400">
+          這門課目前還沒有人發問，成為第一位匿名提問者吧！
+        </div>
+      ) : (
+        <div className="space-y-4">
+          {posts.map((post) => {
+            const postCrisisAlert = detectCrisisAlert(`${post.title || ''} ${post.content || ''}`);
+            const comments = commentsByPost[post.post_id] || [];
+            const draftText = commentDraftByPost[post.post_id] || '';
+            const draftAlert = detectCrisisAlert(draftText);
+            const postSpeakerStatus = getSpeakerInviteStatus(post);
 
-              <button
-                type="button"
-                onClick={() => setMembersExpanded((v) => !v)}
-                className="w-full rounded-2xl border border-dashed border-indigo-200 bg-indigo-50/60 py-2.5 px-3 flex items-center justify-center gap-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-50 transition"
+            return (
+              <div
+                key={post.post_id}
+                className="bg-white border border-stone-200 rounded-2xl p-4 space-y-3"
               >
-                {membersExpanded ? (
-                  <>
-                    <ChevronDown className="w-4 h-4" />
-                    <span>收合課堂成員名單（{courseMembers.length} 位同學）</span>
-                  </>
-                ) : (
-                  <>
-                    <ChevronUp className="w-4 h-4 animate-bounce" />
-                    <span>上滑查看課堂成員（{courseMembers.length}）</span>
-                  </>
-                )}
-              </button>
-
-              {matchNotice && (
-                <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-3.5 space-y-2">
-                  <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-800">
-                    <Sparkles className="w-4 h-4 shrink-0" />
-                    <span>與 {matchNotice.peerName} 配對成功！</span>
-                  </div>
-                  <p className="text-xs text-emerald-700 font-medium">{matchNotice.text}</p>
+                <div className="flex items-center justify-between gap-2">
                   <button
                     type="button"
-                    onClick={() => {
-                      if (matchNotice.peerId) {
-                        try {
-                          localStorage.setItem('tablemate_focus_peer_id', matchNotice.peerId);
-                        } catch {
-                          // 忽略限制
-                        }
-                      }
-                      handleCloseCourseSheet();
-                      onGoToMatches?.(matchNotice.matchId || matchNotice.peerId);
-                    }}
-                    className="w-full rounded-xl bg-emerald-700 py-2 text-xs font-semibold text-white hover:bg-emerald-600 transition"
+                    onClick={() =>
+                      handleSpeakerAvatarClick({
+                        display_uuid: post.display_uuid,
+                        token_id: post.token_id,
+                        isMine: post.isMine,
+                        roleLabel: '問題發問者',
+                      })
+                    }
+                    title={post.isMine ? '你自己' : '點擊頭像發起雙盲認識'}
+                    className="flex items-center gap-2 text-left group"
                   >
-                    立即前往聊天室
+                    <div className="w-8 h-8 rounded-full bg-slate-800 text-white flex items-center justify-center shrink-0 group-hover:ring-2 group-hover:ring-indigo-300 transition">
+                      <User className="w-4 h-4" />
+                    </div>
+                    <div>
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="px-2 py-0.5 text-xs font-mono bg-stone-100 text-slate-700 rounded group-hover:bg-indigo-50 group-hover:text-indigo-700 transition">
+                          {post.display_uuid}
+                        </span>
+                        {post.isMine && (
+                          <span className="text-[11px] text-slate-400">（你）</span>
+                        )}
+                        {!post.isMine && postSpeakerStatus === 'pending' && (
+                          <span className="px-2 py-0.5 text-[10px] font-semibold bg-amber-50 border border-amber-200 text-amber-700 rounded-full">
+                            已申請
+                          </span>
+                        )}
+                        {!post.isMine && postSpeakerStatus === 'matched' && (
+                          <span className="px-2 py-0.5 text-[10px] font-semibold bg-emerald-50 border border-emerald-200 text-emerald-700 rounded-full">
+                            已認識
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-[10px] text-slate-400 mt-0.5">
+                        {formatPostTime(post.created_at)}
+                        {!post.isMine && postSpeakerStatus === 'none' && ' · 點頭像可雙盲認識'}
+                      </div>
+                    </div>
                   </button>
+
+                  <span className="text-[11px] text-slate-400 flex items-center gap-1 shrink-0">
+                    <MessageSquare className="w-3.5 h-3.5" /> {comments.length} 則留言
+                  </span>
                 </div>
-              )}
 
-              {membersExpanded && (
-                <div className="space-y-2 pt-1">
-                  {membersLoading ? (
-                    <div className="py-6 text-center text-xs text-slate-400">
-                      載入課堂成員中...
-                    </div>
-                  ) : courseMembers.length === 0 ? (
-                    <div className="rounded-xl bg-stone-50 py-6 text-center text-xs text-slate-400">
-                      目前還沒有其他同學加入這門課的課表。
-                    </div>
+                <div className="space-y-1">
+                  <h3 className="font-semibold text-slate-900 text-sm">{post.title}</h3>
+                  <p className="text-sm text-slate-600 leading-relaxed">{post.content}</p>
+                  {postCrisisAlert && <SafetyAlertBanner alert={postCrisisAlert} />}
+                </div>
+
+                <div className="pt-3 border-t border-stone-100 space-y-2.5">
+                  <div className="text-[11px] font-semibold text-slate-500">
+                    同學留言（{comments.length}）
+                  </div>
+
+                  {comments.length === 0 ? (
+                    <p className="text-xs text-slate-400 bg-stone-50 rounded-xl py-3 px-3 text-center">
+                      還沒有人留言，在下方輸入你的回覆吧！
+                    </p>
                   ) : (
-                    courseMembers.map((peer) => {
-                      const peerId = peer.user_id || peer.id;
-                      const displayName = peer.nickname || peer.name || '同學';
-                      const avatarSrc = peer.avatar_url || peer.avatar;
-                      const status = getPeerStatus(peer);
+                    <div className="space-y-2">
+                      {comments.map((cmt) => {
+                        const isMineComment = Boolean(
+                          cmt.isMine || cmt.author_id === currentUser.user_id
+                        );
+                        const isFoldedView = cmt.is_folded && !revealedItems[cmt.comment_id];
+                        const netDownvotes = cmt.downvotes - cmt.upvotes;
+                        const cmtCrisisAlert = detectCrisisAlert(cmt.content || '');
+                        const cmtSpeakerStatus = getSpeakerInviteStatus(cmt);
 
-                      return (
-                        <button
-                          key={peerId}
-                          type="button"
-                          onClick={() => setSelectedPeer(peer)}
-                          className="flex w-full items-center gap-3 rounded-2xl border border-slate-200 bg-white p-3 text-left hover:border-slate-300 active:bg-slate-50 transition"
-                        >
-                          {avatarSrc ? (
-                            <img
-                              src={avatarSrc}
-                              alt={displayName}
-                              className="h-11 w-11 shrink-0 rounded-xl object-cover border border-stone-200"
-                            />
-                          ) : (
-                            <div
-                              className={`h-11 w-11 shrink-0 rounded-xl flex items-center justify-center text-sm font-bold ${getAvatarColor(
-                                displayName
-                              )}`}
-                            >
-                              {displayName.slice(0, 1)}
+                        return (
+                          <div
+                            key={cmt.comment_id}
+                            className="bg-stone-50 border border-stone-200/80 rounded-xl p-3 space-y-2"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleSpeakerAvatarClick({
+                                    display_uuid: cmt.display_uuid,
+                                    token_id: cmt.token_id,
+                                    isMine: isMineComment,
+                                    roleLabel: '留言同學',
+                                  })
+                                }
+                                title={isMineComment ? '你自己' : '點擊頭像發起雙盲認識'}
+                                className="flex items-center gap-2 text-left group"
+                              >
+                                <div className="w-7 h-7 rounded-full bg-indigo-100 text-indigo-700 flex items-center justify-center shrink-0 group-hover:ring-2 group-hover:ring-indigo-300 transition">
+                                  <User className="w-3.5 h-3.5" />
+                                </div>
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <span className="text-xs font-mono font-medium text-slate-700 group-hover:text-indigo-700">
+                                    {cmt.display_uuid}
+                                  </span>
+                                  {isMineComment && (
+                                    <span className="text-[10px] text-slate-400">（你）</span>
+                                  )}
+                                  {!isMineComment && cmtSpeakerStatus === 'pending' && (
+                                    <span className="px-2 py-0.5 text-[10px] font-semibold bg-amber-50 border border-amber-200 text-amber-700 rounded-full">
+                                      已申請
+                                    </span>
+                                  )}
+                                  {!isMineComment && cmtSpeakerStatus === 'matched' && (
+                                    <span className="px-2 py-0.5 text-[10px] font-semibold bg-emerald-50 border border-emerald-200 text-emerald-700 rounded-full">
+                                      已認識
+                                    </span>
+                                  )}
+                                  <span className="text-[10px] text-slate-400">
+                                    {formatPostTime(cmt.created_at)}
+                                  </span>
+                                </div>
+                              </button>
                             </div>
-                          )}
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-center gap-1.5 flex-wrap">
-                              <span className="truncate text-sm font-semibold text-slate-900">
-                                {displayName}
-                              </span>
-                              {status === 'matched' && (
-                                <span className="text-[10px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-full px-2 py-0.5">
-                                  已認識
-                                </span>
-                              )}
-                              {status === 'pending' && (
-                                <span className="text-[10px] font-semibold text-amber-700 bg-amber-50 border border-amber-200 rounded-full px-2 py-0.5">
-                                  已申請
-                                </span>
-                              )}
-                            </div>
-                            <div className="truncate text-xs text-slate-400">
-                              {peer.department || '系級未填寫'}
+
+                            {isFoldedView ? (
+                              <div className="p-2.5 bg-amber-50 border border-amber-200 rounded-lg flex items-center justify-between gap-2">
+                                <div className="flex items-center gap-1.5 text-[11px] text-amber-900">
+                                  <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                                  <span>
+                                    留言已折疊（檢舉 {cmt.report_count}/3 或淨噓 {netDownvotes}/5）
+                                  </span>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setRevealedItems((prev) => ({
+                                      ...prev,
+                                      [cmt.comment_id]: true,
+                                    }))
+                                  }
+                                  className="text-[11px] text-amber-800 underline shrink-0 flex items-center gap-0.5"
+                                >
+                                  <Eye className="w-3 h-3" /> 檢視
+                                </button>
+                              </div>
+                            ) : (
+                              <>
+                                <p className="text-xs text-slate-700 leading-relaxed pl-9">
+                                  {cmt.content}
+                                </p>
+                                {cmtCrisisAlert && <SafetyAlertBanner alert={cmtCrisisAlert} />}
+                                {cmt.is_folded && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setRevealedItems((prev) => ({
+                                        ...prev,
+                                        [cmt.comment_id]: false,
+                                      }))
+                                    }
+                                    className="text-[11px] text-slate-400 underline flex items-center gap-1 pl-9"
+                                  >
+                                    <EyeOff className="w-3 h-3" /> 重新折疊
+                                  </button>
+                                )}
+                              </>
+                            )}
+
+                            <div className="pt-1.5 pl-9 flex items-center gap-4 text-[11px] text-slate-500">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleReactComment(cmt.comment_id, 'upvote')
+                                }
+                                className="flex items-center gap-1 hover:text-slate-900"
+                              >
+                                <ThumbsUp className="w-3.5 h-3.5" /> 推 ({cmt.upvotes})
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleReactComment(cmt.comment_id, 'downvote')
+                                }
+                                className="flex items-center gap-1 hover:text-rose-700"
+                              >
+                                <ThumbsDown className="w-3.5 h-3.5" /> 噓 ({cmt.downvotes})
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleReactComment(cmt.comment_id, 'report')
+                                }
+                                className="flex items-center gap-1 hover:text-amber-700 ml-auto"
+                              >
+                                <Flag className="w-3.5 h-3.5" /> 檢舉 ({cmt.report_count}/3)
+                              </button>
                             </div>
                           </div>
-                          <span className="text-xs text-slate-400">›</span>
-                        </button>
-                      );
-                    })
+                        );
+                      })}
+                    </div>
                   )}
-                </div>
-              )}
-            </div>
 
-            <div className="border-t border-slate-100 bg-white px-4 py-3">
-              <button
-                type="button"
-                onClick={() => {
-                  const targetId = selectedCourse.course_id;
-                  handleCloseCourseSheet();
-                  onOpenThread?.(targetId);
-                }}
-                className="w-full rounded-xl bg-slate-900 py-3 text-xs font-semibold text-white hover:bg-slate-800 active:scale-[0.99] transition flex items-center justify-center gap-1.5"
-              >
-                <MessageSquare className="w-4 h-4" />
-                <span>進入「{selectedCourse.course_name}」課堂討論串</span>
-              </button>
-            </div>
-          </div>
+                  <SafetyAlertBanner alert={draftAlert} />
+                  <div className="flex items-center gap-1.5 pt-1">
+                    <input
+                      value={draftText}
+                      onChange={(e) =>
+                        setCommentDraftByPost((prev) => ({
+                          ...prev,
+                          [post.post_id]: e.target.value,
+                        }))
+                      }
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          handleAddComment(post.post_id);
+                        }
+                      }}
+                      placeholder="在此問題下方匿名留言回覆..."
+                      className="flex-1 px-3 py-2 text-xs border border-stone-300 rounded-xl focus:outline-none focus:border-slate-700"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => handleAddComment(post.post_id)}
+                      className="px-3 py-2 bg-slate-800 text-white rounded-xl hover:bg-slate-700 flex items-center gap-1 text-xs font-medium shrink-0"
+                    >
+                      <Send className="w-3.5 h-3.5" /> 留言
+                    </button>
+                  </div>
+                </div>
+              </div>
+            );
+          })}
         </div>
       )}
 
-      {/* 螢幕中央個人資料卡（已認識會顯示「已認識」＋「前往兩人聊天室」） */}
-      <MemberDetailModal
-        peer={selectedPeer}
-        relationStatus={getPeerStatus(selectedPeer)}
-        submitting={likeSubmitting}
-        onClose={() => setSelectedPeer(null)}
-        onLike={handleLikePeer}
-        onGoToMatches={(targetId) => {
-          handleCloseCourseSheet();
-          onGoToMatches?.(targetId || selectedPeer?.match_id || selectedPeer?.user_id);
-        }}
-      />
+      {allSentInvites.length > 0 && (
+        <div className="bg-stone-100/80 border border-stone-200 rounded-2xl p-3.5 space-y-1.5">
+          <div className="text-xs font-semibold text-slate-700 flex items-center gap-1.5">
+            <Clock className="w-3.5 h-3.5" /> 我送出的雙盲邀請
+          </div>
+          {allSentInvites.map((inv) => (
+            <div key={inv.match_id} className="text-xs text-slate-600 flex justify-between gap-2">
+              <span>{inv.display_label || '同課匿名發言人'}</span>
+              <span className="font-medium">
+                {inv.status === 'matched' ? '已認識' : '已申請'}
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* 點擊匿名發言人頭像後的「雙盲認識」彈窗（送出後在對方接受前按鈕顯示「已申請」） */}
+      {inviteSpeaker && (
+        <div
+          className="fixed inset-0 bg-slate-900/50 flex items-end sm:items-center justify-center p-0 sm:p-4 z-50"
+          onClick={() => setInviteSpeaker(null)}
+        >
+          <div
+            className="bg-white rounded-t-2xl sm:rounded-2xl max-w-sm w-full p-5 space-y-4 shadow-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-center gap-3">
+                <div className="w-11 h-11 rounded-full bg-slate-800 text-white flex items-center justify-center shrink-0">
+                  <User className="w-5 h-5" />
+                </div>
+                <div>
+                  <span className="text-[10px] font-medium px-2 py-0.5 bg-indigo-50 text-indigo-700 rounded-full">
+                    {inviteSpeaker.roleLabel}
+                  </span>
+                  <h3 className="text-sm font-bold text-slate-900 mt-1 font-mono">
+                    {inviteSpeaker.display_uuid}
+                  </h3>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setInviteSpeaker(null)}
+                className="p-1 text-slate-400 hover:text-slate-700 rounded-lg"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <p className="text-xs text-slate-600 leading-relaxed">
+              確定要向這位匿名發言人送出<strong>雙盲認識邀請</strong>嗎？
+              <br />
+              只有當對方也同意認識時，雙方才會同時揭露實名卡片與 LINE / IG；若對方略過，不會知道你是誰。
+            </p>
+
+            {modalInviteStatus === 'matched' ? (
+              <button
+                type="button"
+                disabled
+                className="w-full py-2.5 text-xs font-semibold bg-stone-100 border border-stone-200 text-slate-500 rounded-xl flex items-center justify-center gap-1 cursor-default"
+              >
+                <Check className="w-3.5 h-3.5" />
+                <span>已認識</span>
+              </button>
+            ) : modalInviteStatus === 'pending' ? (
+              <button
+                type="button"
+                disabled
+                className="w-full py-2.5 text-xs font-semibold bg-stone-100 border border-stone-200 text-slate-500 rounded-xl flex items-center justify-center gap-1 cursor-default"
+              >
+                <Clock className="w-3.5 h-3.5" />
+                <span>已申請</span>
+              </button>
+            ) : (
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setInviteSpeaker(null)}
+                  className="py-2 text-xs font-medium border border-stone-300 text-slate-600 rounded-xl hover:bg-stone-100"
+                >
+                  取消
+                </button>
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={handleConfirmDoubleBlindInvite}
+                  className="py-2 text-xs font-semibold bg-slate-900 text-white rounded-xl hover:bg-slate-800 disabled:opacity-50 flex items-center justify-center gap-1"
+                >
+                  <UserPlus className="w-3.5 h-3.5" />
+                  {submitting ? '送出中...' : '送出雙盲認識'}
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }
