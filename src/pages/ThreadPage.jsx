@@ -80,6 +80,11 @@ export default function ThreadPage({
     loadJson(DB_INVITES_STORAGE_KEY, [])
   );
   const [inviteSpeaker, setInviteSpeaker] = useState(null);
+  const [votingCommentId, setVotingCommentId] = useState(null);
+  const voteStorageKey = `tablemate_comment_votes_${currentUser.user_id}`;
+  const [localCommentVotes, setLocalCommentVotes] = useState(() =>
+    loadJson(voteStorageKey, {})
+  );
 
   const liveCrisisAlert = detectCrisisAlert(`${title} ${content}`);
   const activeCrisisAlert = liveCrisisAlert || submittedCrisisAlert;
@@ -264,15 +269,34 @@ export default function ThreadPage({
   };
 
   const handleReactComment = async (commentId, action) => {
+    if (votingCommentId === commentId) return;
+    setVotingCommentId(commentId);
     try {
-      const res = await track1Repo.reactToComment(commentId, action);
+      const res = await track1Repo.reactToComment(commentId, action, currentUser.user_id);
       if (!res?.ok) {
         setToast({ type: 'err', text: res?.error || '留言操作失敗，請稍後重試。' });
         return;
       }
+      if (action === 'upvote' || action === 'downvote') {
+        const nextVote =
+          res.comment && 'my_vote' in res.comment
+            ? res.comment.my_vote
+            : localCommentVotes[commentId] === action
+            ? null
+            : action;
+        setLocalCommentVotes((prev) => {
+          const next = { ...prev };
+          if (nextVote) next[commentId] = nextVote;
+          else delete next[commentId];
+          saveJson(voteStorageKey, next);
+          return next;
+        });
+      }
       await fetchPosts();
     } catch (err) {
       setToast({ type: 'err', text: err.message || '留言操作失敗，請稍後重試。' });
+    } finally {
+      setVotingCommentId(null);
     }
   };
 
@@ -663,24 +687,47 @@ export default function ThreadPage({
                             )}
 
                             <div className="pt-1.5 pl-9 flex items-center gap-4 text-[11px] text-slate-500">
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  handleReactComment(cmt.comment_id, 'upvote')
-                                }
-                                className="flex items-center gap-1 hover:text-slate-900"
-                              >
-                                <ThumbsUp className="w-3.5 h-3.5" /> 推 ({cmt.upvotes})
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  handleReactComment(cmt.comment_id, 'downvote')
-                                }
-                                className="flex items-center gap-1 hover:text-rose-700"
-                              >
-                                <ThumbsDown className="w-3.5 h-3.5" /> 噓 ({cmt.downvotes})
-                              </button>
+                              {(() => {
+                                const activeVote =
+                                  cmt.my_vote !== undefined
+                                    ? cmt.my_vote
+                                    : localCommentVotes[cmt.comment_id] || null;
+                                const isVoting = votingCommentId === cmt.comment_id;
+                                return (
+                                  <>
+                                    <button
+                                      type="button"
+                                      disabled={isVoting}
+                                      onClick={() =>
+                                        handleReactComment(cmt.comment_id, 'upvote')
+                                      }
+                                      className={`flex items-center gap-1 transition disabled:opacity-50 ${
+                                        activeVote === 'upvote'
+                                          ? 'text-slate-900 font-semibold'
+                                          : 'hover:text-slate-900'
+                                      }`}
+                                      title={activeVote === 'upvote' ? '再按一次取消推' : '推這則留言'}
+                                    >
+                                      <ThumbsUp className="w-3.5 h-3.5" /> 推 ({cmt.upvotes})
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={isVoting}
+                                      onClick={() =>
+                                        handleReactComment(cmt.comment_id, 'downvote')
+                                      }
+                                      className={`flex items-center gap-1 transition disabled:opacity-50 ${
+                                        activeVote === 'downvote'
+                                          ? 'text-rose-700 font-semibold'
+                                          : 'hover:text-rose-700'
+                                      }`}
+                                      title={activeVote === 'downvote' ? '再按一次取消噓' : '噓這則留言'}
+                                    >
+                                      <ThumbsDown className="w-3.5 h-3.5" /> 噓 ({cmt.downvotes})
+                                    </button>
+                                  </>
+                                );
+                              })()}
                               <button
                                 type="button"
                                 onClick={() =>
@@ -736,6 +783,9 @@ export default function ThreadPage({
           <div className="text-xs font-semibold text-slate-700 flex items-center gap-1.5">
             <Clock className="w-3.5 h-3.5" /> 我送出的雙盲邀請
           </div>
+          <p className="text-[11px] text-slate-400">
+            收到的雙盲邀請請至下方「配對解鎖 → 待確認」查看；已配對好友同樣需透過雙盲確認才會揭露匿名身分。
+          </p>
           {allSentInvites.map((inv) => (
             <div key={inv.match_id} className="text-xs text-slate-600 flex justify-between gap-2">
               <span>{inv.display_label || '同課匿名發言人'}</span>

@@ -1,5 +1,5 @@
 ﻿import React, { useState, useEffect } from 'react';
-import { X, Camera, Save, Check } from 'lucide-react';
+import { X, Camera, Save, Check, Trash2 } from 'lucide-react';
 import { getAvatarColor } from './MemberDetailModal';
 
 function compressImageToDataUrl(file, maxSize = 256) {
@@ -132,15 +132,32 @@ export default function ProfileModal({ open, currentUser, onClose, onSave }) {
               )}
             </div>
             <div className="space-y-1.5">
-              <label className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs bg-stone-100 hover:bg-stone-200 text-slate-800 rounded-lg cursor-pointer transition">
-                <Camera className="w-3.5 h-3.5" /> 上傳／更換頭貼照片
-                <input
-                  type="file"
-                  accept="image/*"
-                  onChange={handleFileChange}
-                  className="hidden"
-                />
-              </label>
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs bg-stone-100 hover:bg-stone-200 text-slate-800 rounded-lg cursor-pointer transition">
+                  <Camera className="w-3.5 h-3.5" /> 上傳／更換頭貼照片
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={handleFileChange}
+                    className="hidden"
+                  />
+                </label>
+                {avatarUrl && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAvatarUrl('');
+                      setFeedback({
+                        type: 'ok',
+                        text: '已移除大頭貼，請按「儲存個人資料」恢復預設頭像。',
+                      });
+                    }}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-lg transition"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" /> 移除大頭貼
+                  </button>
+                )}
+              </div>
               <p className="text-[11px] text-slate-400">
                 自動壓縮為正方形縮圖，點開個人卡時會以方塊呈現。
               </p>
