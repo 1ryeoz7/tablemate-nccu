@@ -253,25 +253,7 @@ export default function PhoneFrame({
               </div>
             )}
 
-            <div className="space-y-2">
-              <div className="text-xs font-semibold text-slate-700 flex items-center gap-1.5">
-                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" /> 3.5 分鐘 E2E 展示腳本
-              </div>
-              <div className="space-y-2">
-                {DEMO_SCENARIOS.map((s) => (
-                  <button
-                    type="button"
-                    key={s.id}
-                    disabled={!currentUser}
-                    onClick={() => onJumpTab(s.tab)}
-                    className="w-full text-left p-2.5 rounded-xl border border-stone-200 bg-stone-50/70 hover:bg-stone-100 disabled:opacity-50 transition"
-                  >
-                    <div className="text-xs font-semibold text-slate-800">{s.title}</div>
-                    <div className="text-[11px] text-slate-500 mt-0.5 leading-relaxed">{s.desc}</div>
-                  </button>
-                ))}
-              </div>
-            </div>
+           
 
             <div className="text-[11px] text-slate-400 pt-2 border-t border-stone-200 leading-relaxed">
               桌面以 432×924 等比例縮放展示；手機開啟（≤600px）將自動轉為全螢幕 App。
