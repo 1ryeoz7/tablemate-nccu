@@ -61,6 +61,8 @@ export default function ThreadPage({
   const [myCourses, setMyCourses] = useState([]);
   const [courseSummaryMap, setCourseSummaryMap] = useState({});
   const [posts, setPosts] = useState([]);
+  const [myVotesByComment, setMyVotesByComment] = useState({});
+  const [votingCommentKey, setVotingCommentKey] = useState(null);
   const [sentInvites, setSentInvites] = useState([]);
   const [localSentInvites, setLocalSentInvites] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -264,15 +266,39 @@ export default function ThreadPage({
   };
 
   const handleReactComment = async (commentId, action) => {
+    const key = `${commentId}:${action}`;
+    if (votingCommentKey) return;
+    if (action !== 'upvote' && action !== 'downvote') {
+      try {
+        const res = await track1Repo.reactToComment(commentId, action);
+        if (!res?.ok) {
+          setToast({ type: 'err', text: res?.error || '留言操作失敗，請稍後重試。' });
+          return;
+        }
+        await fetchPosts();
+      } catch (err) {
+        setToast({ type: 'err', text: err.message || '留言操作失敗，請稍後重試。' });
+      }
+      return;
+    }
+
+    setVotingCommentKey(key);
     try {
-      const res = await track1Repo.reactToComment(commentId, action);
+      const uid = currentUser?.user_id || currentUser?.id;
+      const res = await track1Repo.toggleCommentVote(commentId, uid, action);
       if (!res?.ok) {
-        setToast({ type: 'err', text: res?.error || '留言操作失敗，請稍後重試。' });
+        setToast({ type: 'err', text: res?.error || '投票操作失敗，請稍後重試。' });
         return;
       }
+      setMyVotesByComment((prev) => ({
+        ...prev,
+        [commentId]: res.my_vote ?? (prev[commentId] === action ? null : action),
+      }));
       await fetchPosts();
     } catch (err) {
-      setToast({ type: 'err', text: err.message || '留言操作失敗，請稍後重試。' });
+      setToast({ type: 'err', text: err.message || '投票操作失敗，請稍後重試。' });
+    } finally {
+      setVotingCommentKey(null);
     }
   };
 

@@ -134,6 +134,19 @@ export const track1Repo = {
     return data;
   },
 
+    async toggleCommentVote(commentId, userId, voteType) {
+    if (!isSupabaseEnabled) {
+      return mockReactToComment(commentId, voteType);
+    }
+    const { data, error } = await supabase.rpc('toggle_comment_vote_safe', {
+      p_comment_id: commentId,
+      p_user_id: userId,
+      p_vote_type: voteType,
+    });
+    if (error) return { ok: false, error: error.message };
+    return data || { ok: true };
+  },
+
   async reactToComment(commentId, action) {
     if (!isSupabaseEnabled) {
       return mockReactToComment(commentId, action);
