@@ -9,6 +9,7 @@ import {
   ChevronUp,
   ChevronDown,
   Sparkles,
+  Trash2,
 } from 'lucide-react';
 import { track1Repo } from '../lib/track1Repo';
 import { track2Repo } from '../lib/track2Repo';
@@ -134,6 +135,7 @@ export default function CoursePage({
   const [membersLoading, setMembersLoading] = useState(false);
   const [selectedPeer, setSelectedPeer] = useState(null);
   const [likeSubmitting, setLikeSubmitting] = useState(false);
+  const [unenrolling, setUnenrolling] = useState(false);
   const [matchNotice, setMatchNotice] = useState(null);
   const dragStartYRef = useRef(null);
 
@@ -260,7 +262,35 @@ export default function CoursePage({
     setSelectedPeer(null);
     setMatchNotice(null);
   };
+const handleUnenroll = async () => {
+    if (!selectedCourse || unenrolling) return;
+    const confirmed = window.confirm(
+      `確定要從課表移除「${selectedCourse.course_name}」嗎？\n\n• 你將從課堂成員剔除\n• 匿名討論區將不再顯示此課程\n• 原本在該堂課交到的朋友與聊天紀錄完全不受影響`
+    );
+    if (!confirmed) return;
 
+    setUnenrolling(true);
+    try {
+      const res = await track1Repo.unenrollCourse(
+        currentUser.user_id,
+        selectedCourse.course_id
+      );
+      if (!res?.ok) {
+        setFeedback({ type: 'error', text: res?.error || '移除課程失敗，請稍後重試。' });
+        return;
+      }
+      setFeedback({
+        type: 'success',
+        text: `已退出「${selectedCourse.course_name}」，原課堂好友與聊天紀錄不受影響。`,
+      });
+      handleCloseCourseSheet();
+      await fetchCoursesAndMatches();
+    } catch (err) {
+      setFeedback({ type: 'error', text: err.message || '移除課程失敗，請稍後重試。' });
+    } finally {
+      setUnenrolling(false);
+    }
+  };
   const handleCloseCourseSheet = () => {
     setSelectedCourse(null);
     setMembersExpanded(false);
@@ -852,7 +882,7 @@ export default function CoursePage({
               )}
             </div>
 
-            <div className="border-t border-slate-100 bg-white px-4 py-3">
+            <div className="border-t border-slate-100 bg-white px-4 py-3 space-y-2">
               <button
                 type="button"
                 onClick={() => {
@@ -864,6 +894,15 @@ export default function CoursePage({
               >
                 <MessageSquare className="w-4 h-4" />
                 <span>進入「{selectedCourse.course_name}」課堂討論串</span>
+              </button>
+              <button
+                type="button"
+                disabled={unenrolling}
+                onClick={handleUnenroll}
+                className="w-full rounded-xl border border-rose-200 bg-rose-50 py-2.5 text-xs font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-50 transition flex items-center justify-center gap-1.5"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>{unenrolling ? '移除中...' : '退出並從課表移除此課程'}</span>
               </button>
             </div>
           </div>
