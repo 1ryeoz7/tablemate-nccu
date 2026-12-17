@@ -2,6 +2,7 @@
 import {
   loadDB,
   enrollCourse as mockEnrollCourse,
+  unenrollCourse as mockUnenrollCourse,
   createAndEnrollCourse as mockCreateAndEnroll,
   createAnonymousPost as mockCreatePost,
   reactToPost as mockReactToPost,
@@ -42,6 +43,17 @@ export const track1Repo = {
     const { data, error } = await supabase.rpc('enroll_course_safe', { p_course_id: courseId });
     if (error) return { ok: false, error: error.message };
     return data;
+  },
+
+  async unenrollCourse(userId, courseId) {
+    if (!isSupabaseEnabled) return mockUnenrollCourse(userId, courseId);
+    const { error } = await supabase
+      .from('user_courses')
+      .delete()
+      .eq('user_id', userId)
+      .eq('course_id', courseId);
+    if (error) return { ok: false, error: error.message };
+    return { ok: true };
   },
 
   async createAndEnrollCourse(userId, form) {
@@ -134,9 +146,9 @@ export const track1Repo = {
     return data;
   },
 
-  async reactToComment(commentId, action) {
+  async reactToComment(commentId, action, userId = null) {
     if (!isSupabaseEnabled) {
-      return mockReactToComment(commentId, action);
+      return mockReactToComment(commentId, action, userId);
     }
     if (action === 'report') {
       const { data, error } = await supabase.rpc('report_comment_safe', {

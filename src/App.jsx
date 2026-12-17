@@ -11,6 +11,7 @@ import {
   ChevronDown,
   X,
   Sparkles,
+  Trash2,
 } from "lucide-react";
 import { useAuth } from "./context/AuthContext";
 import { track1Repo } from "./lib/track1Repo";
@@ -216,6 +217,7 @@ export default function App() {
   const dragStartYRef = useRef(null);
   const [refreshKey, setRefreshKey] = useState(0);
   const [resettingDemo, setResettingDemo] = useState(false);
+  const [unenrollingCourse, setUnenrollingCourse] = useState(false);
 
   // 已申請對象 ID 與已配對聊天室
   const [sentRequestIds, setSentRequestIds] = useState(() =>
@@ -315,6 +317,35 @@ export default function App() {
       setInfoSheetMembers(list);
     } finally {
       setInfoSheetMembersLoading(false);
+    }
+  };
+
+  const handleUnenrollCourse = async () => {
+    if (!infoSheetCourse || !currentUser?.user_id || unenrollingCourse) return;
+    const targetId = infoSheetCourse.course_id || infoSheetCourse.id;
+    const confirmed = window.confirm(
+      `確定要從課表移除「${infoSheetCourse.name}」嗎？\n\n• 你將從課堂成員剔除\n• 匿名討論區將不再顯示此課程\n• 原本在該堂課交到的朋友與聊天紀錄完全不受影響`
+    );
+    if (!confirmed) return;
+
+    setUnenrollingCourse(true);
+    try {
+      const res = await track1Repo.unenrollCourse(currentUser.user_id, targetId);
+      if (!res?.ok) {
+        window.alert(res?.error || '移除課程失敗，請稍後重試。');
+        return;
+      }
+      setMyCourses((prev) =>
+        prev.filter((item) => (item.course_id || item.id) !== targetId)
+      );
+      if (selectedCourseId === targetId) {
+        setSelectedCourseId(null);
+        setSelectedCourseMeta(null);
+      }
+      handleCloseCourseInfo();
+      setRefreshKey((k) => k + 1);
+    } finally {
+      setUnenrollingCourse(false);
     }
   };
 
@@ -607,7 +638,7 @@ export default function App() {
         </div>
       </header>
 
-      <main className="px-2 py-2">
+      <main key={`${currentUser.user_id}-${refreshKey}`} className="px-2 py-2">
         {tab === "courses" && (
           <CoursePage
             currentUser={currentUser}
@@ -820,7 +851,7 @@ export default function App() {
               )}
             </div>
 
-            <div className="border-t border-slate-100 bg-white px-4 py-3">
+            <div className="border-t border-slate-100 bg-white px-4 py-3 space-y-2">
               <button
                 type="button"
                 onClick={() => handleOpenCourseThread(infoSheetCourse)}
@@ -828,6 +859,15 @@ export default function App() {
               >
                 <MessageSquare className="w-4 h-4" />
                 <span>進入「{infoSheetCourse.name}」課堂討論串</span>
+              </button>
+              <button
+                type="button"
+                disabled={unenrollingCourse}
+                onClick={handleUnenrollCourse}
+                className="w-full rounded-xl border border-rose-200 bg-rose-50 py-2.5 text-xs font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-50 transition flex items-center justify-center gap-1.5"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>{unenrollingCourse ? '移除中...' : '退出並從課表移除此課程'}</span>
               </button>
             </div>
           </div>
