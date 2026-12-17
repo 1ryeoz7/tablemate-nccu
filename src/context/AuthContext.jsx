@@ -11,6 +11,17 @@ export function AuthProvider({ children }) {
   const [supabaseUser, setSupabaseUser] = useState(null);
   const [loading, setLoading] = useState(isSupabaseEnabled);
 
+  // 雲端 Demo 快速切換狀態
+  const [primarySession, setPrimarySession] = useState(null);
+  const [isSecondDemoActive, setIsSecondDemoActive] = useState(false);
+  const [isSwitchingCloudDemo, setIsSwitchingCloudDemo] = useState(false);
+
+  const demoSecondEmail = String(import.meta.env.VITE_DEMO_SECOND_EMAIL || '').trim();
+  const demoSecondPassword = String(import.meta.env.VITE_DEMO_SECOND_PASSWORD || '');
+  const hasCloudDemoSecondAccount = Boolean(
+    isSupabaseEnabled && demoSecondEmail && demoSecondPassword
+  );
+
   useEffect(() => {
     const sync = () => setDb(loadDB());
     window.addEventListener('tablemate-sync', sync);
@@ -239,6 +250,61 @@ export function AuthProvider({ children }) {
     return { ok: true, user: data };
   };
 
+  // 一鍵切換到第二個雲端帳號（省去登出與輸入帳密）
+  const switchToSecondCloudUser = async () => {
+    if (!hasCloudDemoSecondAccount || isSwitchingCloudDemo) return;
+    setIsSwitchingCloudDemo(true);
+    try {
+      const {
+        data: { session: currentSession },
+      } = await supabase.auth.getSession();
+
+      if (currentSession && !isSecondDemoActive) {
+        setPrimarySession({
+          access_token: currentSession.access_token,
+          refresh_token: currentSession.refresh_token,
+          email: currentSession.user?.email || '',
+        });
+      }
+
+      const { data, error } = await supabase.auth.signInWithPassword({
+        email: demoSecondEmail,
+        password: demoSecondPassword,
+      });
+      if (error) throw error;
+
+      setIsSecondDemoActive(true);
+      return data;
+    } finally {
+      setIsSwitchingCloudDemo(false);
+    }
+  };
+
+  // 免重登切回原本登入的帳號 1
+  const switchBackToPrimaryUser = async () => {
+    if (!isSupabaseEnabled || !primarySession || isSwitchingCloudDemo) return;
+    setIsSwitchingCloudDemo(true);
+    try {
+      let { data, error } = await supabase.auth.setSession({
+        access_token: primarySession.access_token,
+        refresh_token: primarySession.refresh_token,
+      });
+
+      if (error) {
+        const refreshed = await supabase.auth.refreshSession({
+          refresh_token: primarySession.refresh_token,
+        });
+        if (refreshed.error) throw refreshed.error;
+        data = refreshed.data;
+      }
+
+      setIsSecondDemoActive(false);
+      return data;
+    } finally {
+      setIsSwitchingCloudDemo(false);
+    }
+  };
+
   const demoLoginAs = (userId) => {
     if (!isSupabaseEnabled) setCurrentUserId(userId);
   };
@@ -248,6 +314,8 @@ export function AuthProvider({ children }) {
   };
 
   const logout = async () => {
+    setPrimarySession(null);
+    setIsSecondDemoActive(false);
     if (isSupabaseEnabled) {
       await supabase.auth.signOut();
       setSupabaseUser(null);
@@ -264,6 +332,10 @@ export function AuthProvider({ children }) {
         currentUser,
         loading,
         isSupabaseEnabled,
+        hasCloudDemoSecondAccount,
+        isSecondDemoActive,
+        isSwitchingCloudDemo,
+        primarySessionEmail: primarySession?.email || '',
         loginWithPassword,
         signUpWithPassword,
         verifySignUpOtp,
@@ -271,6 +343,8 @@ export function AuthProvider({ children }) {
         sendOtp,
         verifyOtp,
         updateProfile,
+        switchToSecondCloudUser,
+        switchBackToPrimaryUser,
         demoLoginAs,
         resetDemo,
         logout,

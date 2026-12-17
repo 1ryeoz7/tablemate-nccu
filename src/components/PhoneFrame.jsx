@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { RefreshCw, Users, CheckCircle2, Smartphone } from 'lucide-react';
+import { useAuth } from '../context/AuthContext';
 
 const FRAME_WIDTH = 432;
 const FRAME_HEIGHT = 924;
@@ -11,8 +12,8 @@ const DEMO_SCENARIOS = [
   { id: 1, title: '場景 1：校園驗證與課表衝堂', desc: '測 @gmail 擋下 → 財務管理衝堂 → 資料結構填滿 08:00–21:00 課表', tab: 'courses' },
   { id: 2, title: '場景 2：資訊卡、遮蔽與折疊', desc: '點課表開資訊卡 → 進討論串發「垃圾」測遮蔽 → 檢舉 3 次折疊', tab: 'threads' },
   { id: 3, title: '場景 3：方塊頭貼卡與互讚', desc: '點成員頭像看方塊照片、自介與標籤 → 互讚或雙盲認識', tab: 'cards' },
-  { id: 4, title: '場景 4：切帳號解鎖 LINE / IG', desc: '右側切換「以珊」→ 同意邀請 → 一鍵複製 LINE / IG', tab: 'chat' },
-  { id: 5, title: '場景 5：靜音折疊與備忘錄', desc: '靜音阿哲並寫備忘 → 切回阿哲發邀請測無紅點通知', tab: 'chat' },
+  { id: 4, title: '場景 4：切帳號解鎖 LINE / IG', desc: '右側切換展示帳號 2 → 同意邀請 → 一鍵複製 LINE / IG', tab: 'chat' },
+  { id: 5, title: '場景 5：靜音折疊與備忘錄', desc: '靜音對象並寫備忘 → 切回發邀請測靜音夾無紅點通知', tab: 'chat' },
 ];
 
 export default function PhoneFrame({
@@ -25,6 +26,30 @@ export default function PhoneFrame({
   onResetDemo,
   onJumpTab,
 }) {
+  const {
+    hasCloudDemoSecondAccount,
+    isSecondDemoActive,
+    isSwitchingCloudDemo,
+    primarySessionEmail,
+    switchToSecondCloudUser,
+    switchBackToPrimaryUser,
+  } = useAuth();
+
+  const [switchErr, setSwitchErr] = useState('');
+
+  const handleCloudSwitch = async () => {
+    setSwitchErr('');
+    try {
+      if (isSecondDemoActive) {
+        await switchBackToPrimaryUser();
+      } else {
+        await switchToSecondCloudUser();
+      }
+    } catch (err) {
+      setSwitchErr(err?.message || '切換帳號失敗，請檢查 .env.local 設定');
+    }
+  };
+
   const [viewport, setViewport] = useState(() => ({
     width: typeof window !== 'undefined' ? window.innerWidth : 1280,
     height: typeof window !== 'undefined' ? window.innerHeight : 800,
@@ -141,17 +166,63 @@ export default function PhoneFrame({
                   </div>
                 </div>
               </div>
-              {!isSupabaseEnabled && (
-                <button
-                  type="button"
-                  onClick={onResetDemo}
-                  className="px-2.5 py-1.5 text-xs bg-stone-100 hover:bg-stone-200 text-slate-700 rounded-lg flex items-center gap-1 transition"
-                >
-                  <RefreshCw className="w-3.5 h-3.5" /> Reset
-                </button>
-              )}
+             <button
+  type="button"
+  onClick={onResetDemo}
+  disabled={isSupabaseEnabled && !currentUser}
+  title={isSupabaseEnabled ? '重置此帳號的配對、聊天與靜音紀錄' : '重設離線 Demo 資料'}
+  className="px-2.5 py-1.5 text-xs bg-stone-100 hover:bg-stone-200 text-slate-700 rounded-lg flex items-center gap-1 transition disabled:opacity-40"
+>
+  <RefreshCw className="w-3.5 h-3.5" /> Reset
+</button>
             </div>
 
+            {/* 雲端 Demo 快速切換面板 */}
+            {isSupabaseEnabled && hasCloudDemoSecondAccount && (
+              <div className="space-y-2 rounded-xl border border-stone-200 bg-stone-50/80 p-3">
+                <div className="text-xs font-semibold text-slate-700 flex items-center gap-1.5">
+                  <Users className="w-3.5 h-3.5 text-slate-500" /> 雲端 Demo 帳號切換
+                </div>
+
+                {!currentUser ? (
+                  <p className="text-[11px] text-slate-500 leading-relaxed">
+                    請先於左側手機畫面使用「帳號 1」正常登入，登入後即可一鍵切換展示帳號 2。
+                  </p>
+                ) : (
+                  <>
+                    <div className="text-[11px] text-slate-600">
+                      目前身分：
+                      <span className="font-semibold text-slate-900">
+                        {isSecondDemoActive ? '展示帳號 2' : '帳號 1（本人登入）'}
+                        {currentUser.nickname ? `・${currentUser.nickname}` : ''}
+                      </span>
+                      <div className="truncate text-[10px] text-slate-400 mt-0.5">
+                        {currentUser.nccu_email}
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={handleCloudSwitch}
+                      disabled={isSwitchingCloudDemo}
+                      className="w-full py-2 px-3 rounded-xl text-xs font-medium bg-slate-800 hover:bg-slate-700 text-white disabled:opacity-50 transition"
+                    >
+                      {isSwitchingCloudDemo
+                        ? '切換中...'
+                        : isSecondDemoActive
+                          ? `切回帳號 1${primarySessionEmail ? ` (${primarySessionEmail.split('@')[0]})` : ''}`
+                          : '一鍵切換至展示帳號 2'}
+                    </button>
+
+                    {switchErr && (
+                      <p className="text-[11px] text-red-600 leading-snug">{switchErr}</p>
+                    )}
+                  </>
+                )}
+              </div>
+            )}
+
+            {/* 離線 Demo 快速切換面板 */}
             {!isSupabaseEnabled && (
               <div className="space-y-2">
                 <div className="text-xs font-semibold text-slate-700 flex items-center gap-1.5">

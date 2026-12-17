@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from "react";
+﻿import React, { useState, useEffect, useRef } from "react";
 import {
   Shield,
   BookOpen,
@@ -214,6 +214,8 @@ export default function App() {
   const [sheetLikeSubmitting, setSheetLikeSubmitting] = useState(false);
   const [sheetMatchNotice, setSheetMatchNotice] = useState(null);
   const dragStartYRef = useRef(null);
+  const [refreshKey, setRefreshKey] = useState(0);
+  const [resettingDemo, setResettingDemo] = useState(false);
 
   // 已申請對象 ID 與已配對聊天室
   const [sentRequestIds, setSentRequestIds] = useState(() =>
@@ -422,14 +424,45 @@ export default function App() {
     setTab("chat");
   };
 
-  const handleResetDemo = () => {
+
+  const handleResetDemo = async () => {
+  if (resettingDemo) return;
+
+  if (isSupabaseEnabled) {
+    if (!currentUser?.user_id) return;
+    const confirmed = window.confirm(
+      '確定要重置此帳號的雲端配對、聊天室與靜音紀錄嗎？（不會刪除帳號與課表）'
+    );
+    if (!confirmed) return;
+
+    setResettingDemo(true);
+    try {
+      const { error } = await supabase.rpc('reset_demo_interactions');
+      if (error) throw error;
+    } catch (err) {
+      window.alert(`重置失敗：${err.message || '請確認已在 Supabase 建立 reset_demo_interactions 函式'}`);
+      setResettingDemo(false);
+      return;
+    } finally {
+      setResettingDemo(false);
+    }
+  } else {
     resetDemo();
-    setSelectedCourseId(null);
-    setSelectedCourseMeta(null);
-    setSentRequestIds([]);
-    saveJsonStorage(SENT_REQUESTS_KEY, []);
-    setTab("courses");
-  };
+  }
+
+  // 清空前端暫存與畫面狀態，並切回課表頁籤
+  setSelectedCourseId(null);
+  setSelectedCourseMeta(null);
+  setInfoSheetCourse(null);
+  setSelectedSheetMember(null);
+  setSheetMatchNotice(null);
+  setActiveChatId(null);
+  setSentRequestIds([]);
+  setPendingInvitesCount(0);
+  saveJsonStorage(SENT_REQUESTS_KEY, []);
+  setTab('courses');
+  setRefreshKey((k) => k + 1);
+};
 
   const handleSwipeStart = (clientY) => {
     dragStartYRef.current = clientY;
