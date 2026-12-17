@@ -167,15 +167,17 @@ export const track2Repo = {
     return data || { ok: true };
   },
 
-  async getMatchMessages(matchId) {
-    if (!isSupabaseEnabled) return mockGetMatchMessages(matchId);
+  async getMatchMessages(matchId, currentUserId = null) {
+    if (!isSupabaseEnabled) return mockGetMatchMessages(matchId, currentUserId);
     const { data, error } = await supabase
       .from('match_messages')
-      .select('message_id, match_id, sender_id, content, created_at')
+      .select('message_id, match_id, sender_id, content, created_at, hidden_for_receiver')
       .eq('match_id', matchId)
       .order('created_at', { ascending: true });
     if (error) throw new Error(error.message);
-    return data || [];
+    return (data || []).filter(
+      (msg) => !(msg.hidden_for_receiver && currentUserId && msg.sender_id !== currentUserId)
+    );
   },
 
   async sendMatchMessage(matchId, senderId, content) {
@@ -214,4 +216,3 @@ export const track2Repo = {
     return error ? { ok: false, error: error.message } : { ok: true };
   },
 };
-
