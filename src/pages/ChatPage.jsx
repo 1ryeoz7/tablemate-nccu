@@ -85,7 +85,7 @@ export default function ChatPage({
       const messageEntries = await Promise.all(
         (res?.unlockedMatches || []).map(async (match) => {
           try {
-            const list = await track2Repo.getMatchMessages(match.match_id);
+            const list = await track2Repo.getMatchMessages(match.match_id, currentUser.user_id);
             return [match.match_id, Array.isArray(list) ? list : []];
           } catch {
             return [match.match_id, []];

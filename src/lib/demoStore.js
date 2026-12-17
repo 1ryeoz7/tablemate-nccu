@@ -149,6 +149,7 @@ const INITIAL_DB = {
   blockList: [],
   messages: [],
   postComments: [],
+  commentVotes: {},
 };
 
 export function loadDB() {
@@ -166,6 +167,11 @@ export function loadDB() {
     }
     if (!Array.isArray(parsed.messages)) {
       parsed.messages = [];
+      changed = true;
+    }
+
+    if (!parsed.commentVotes || typeof parsed.commentVotes !== 'object') {
+      parsed.commentVotes = {};
       changed = true;
     }
 
@@ -317,6 +323,19 @@ export function enrollCourse(userId, courseId) {
   return { ok: true };
 }
 
+export function unenrollCourse(userId, courseId) {
+  const db = loadDB();
+  const before = db.userCourses.length;
+  db.userCourses = db.userCourses.filter(
+    (uc) => !(uc.user_id === userId && uc.course_id === courseId)
+  );
+  if (db.userCourses.length === before) {
+    return { ok: false, error: '找不到這筆修課紀錄。' };
+  }
+  saveDB(db);
+  return { ok: true };
+}
+
 export function createAndEnrollCourse(userId, { course_code, course_name, professor, time_slots }) {
   const db = loadDB();
   if (!course_code.trim() || !course_name.trim() || !professor.trim() || time_slots.length === 0) {
@@ -438,10 +457,12 @@ export function getPostComments(userId, postId) {
     .filter((comment) => comment.post_id === postId)
     .map((comment) => {
       const token = db.threadTokens.find((item) => item.token_id === comment.token_id);
+      const voteKey = `${userId}_${comment.comment_id}`;
       return {
         ...comment,
         display_uuid: comment.display_uuid || token?.display_uuid || '匿名 #0000',
         isMine: token?.user_id === userId,
+        my_vote: (db.commentVotes && db.commentVotes[voteKey]) || null,
       };
     });
 }
@@ -476,30 +497,50 @@ export function createAnonymousComment(userId, postId, content) {
   return { ok: true, comment: { ...comment, isMine: true }, filtered };
 }
 
-export function reactToComment(commentId, action) {
+export function reactToComment(commentId, action, userId = null) {
   const db = loadDB();
   const comment = db.postComments.find((item) => item.comment_id === commentId);
   if (!comment) return { ok: false, error: '找不到這則留言' };
+  if (!db.commentVotes) db.commentVotes = {};
 
-  if (action === 'upvote') comment.upvotes += 1;
-  else if (action === 'downvote') comment.downvotes += 1;
-  else if (action === 'report') comment.report_count += 1;
-  else return { ok: false, error: '無效的操作' };
-
-  if (comment.report_count >= 3 || comment.downvotes - comment.upvotes >= 5) {
-    comment.is_folded = true;
+  if (action === 'report') {
+    comment.report_count += 1;
+  } else if (action === 'upvote' || action === 'downvote') {
+    if (userId) {
+      const voteKey = `${userId}_${commentId}`;
+      const prevVote = db.commentVotes[voteKey] || null;
+      if (prevVote === action) {
+        if (action === 'upvote') comment.upvotes = Math.max(0, comment.upvotes - 1);
+        if (action === 'downvote') comment.downvotes = Math.max(0, comment.downvotes - 1);
+        delete db.commentVotes[voteKey];
+      } else {
+        if (prevVote === 'upvote') comment.upvotes = Math.max(0, comment.upvotes - 1);
+        if (prevVote === 'downvote') comment.downvotes = Math.max(0, comment.downvotes - 1);
+        if (action === 'upvote') comment.upvotes += 1;
+        if (action === 'downvote') comment.downvotes += 1;
+        db.commentVotes[voteKey] = action;
+      }
+    } else {
+      if (action === 'upvote') comment.upvotes += 1;
+      if (action === 'downvote') comment.downvotes += 1;
+    }
+  } else {
+    return { ok: false, error: '無效的操作' };
   }
+
+  comment.is_folded = comment.report_count >= 3 || comment.downvotes - comment.upvotes >= 5;
   saveDB(db);
-  return { ok: true, comment };
+  const myVote = userId ? db.commentVotes[`${userId}_${commentId}`] || null : null;
+  return { ok: true, comment: { ...comment, my_vote: myVote } };
 }
 
-export function getMatchMessages(matchId) {
+export function getMatchMessages(matchId, currentUserId = null) {
   const db = loadDB();
   const match = db.matchesInvites.find(
     (item) => item.match_id === matchId && item.status === 'matched'
   );
   if (!match) return [];
-  return db.messages.filter((message) => message.match_id === matchId);
+  return db.messages.filter((message) => message.match_id === matchId && !(message.hidden_for_receiver && currentUserId && message.sender_id !== currentUserId));
 }
 
 export function sendMatchMessage(matchId, senderId, content) {
@@ -514,7 +555,10 @@ export function sendMatchMessage(matchId, senderId, content) {
 
   const trimmedContent = String(content || '').trim();
   if (!trimmedContent) return { ok: false, error: '訊息內容不可空白' };
+  const receiverId = match.sender_id === senderId ? match.receiver_id : match.sender_id;
+  const isMutedByReceiver = (db.muteList || []).some((m) => m.muter_id === receiverId && m.muted_id === senderId);
   const message = {
+    hidden_for_receiver: isMutedByReceiver,
     message_id: `msg_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
     match_id: matchId,
     sender_id: senderId,
